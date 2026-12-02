@@ -1,0 +1,136 @@
+.list {
+  position: relative;
+  padding: var(--space-2) 0;
+}
+/* O fio vertical que liga as versões. Para antes da última marca para não
+   sobrar um traço solto embaixo. */
+.list::before {
+  content: '';
+  position: absolute;
+  top: 26px;
+  bottom: 26px;
+  left: 15px;
+  width: 1px;
+  background: var(--divider);
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5) var(--space-4) var(--space-4);
+}
+.dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--divider);
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.dotCurrent {
+  border-color: var(--ok);
+  background: var(--ok-soft, var(--panel));
+  color: var(--ok);
+}
+.dotEmpty {
+  border-style: dashed;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.version {
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.when {
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+}
+.origin {
+  padding: 1px var(--space-2);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+}
+.summary {
+  margin-top: var(--space-2);
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.summaryEmpty {
+  color: var(--fg-faint);
+  font-style: italic;
+}
+
+.changes {
+  margin-top: var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.change {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.sign {
+  flex-shrink: 0;
+  width: 14px;
+  font-family: var(--font-mono);
+  font-weight: 600;
+  text-align: center;
+}
+.added .sign {
+  color: var(--ok);
+}
+.removed .sign {
+  color: var(--error);
+}
+.removed .text {
+  color: var(--fg-faint);
+  text-decoration: line-through;
+}
+.reworded .sign {
+  color: var(--fg-faint);
+}
+.config .sign {
+  color: var(--accent);
+}
+.text {
+  color: var(--fg-dim);
+}
+
+.usage {
+  display: flex;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+}
+.usage b {
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+.never {
+  color: var(--warn);
+}

@@ -1,0 +1,134 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: var(--space-5);
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-block);
+  background: var(--panel);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.card:hover {
+  border-color: var(--control-border);
+  background: var(--panel-hover, var(--panel));
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+  padding: var(--space-5) var(--space-5) var(--space-4);
+}
+.mark {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.title {
+  min-width: 0;
+  flex: 1;
+}
+.name {
+  font-size: var(--text-base);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.sub {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 3px;
+  color: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+}
+.dot::before {
+  content: '·';
+  margin-right: var(--space-2);
+}
+/* Rascunho pendente: o número importa mais que a palavra, por isso fica mono
+   e destacado do resto da linha. */
+.draft {
+  color: var(--warn);
+}
+
+.body {
+  flex: 1;
+  padding: 0 var(--space-5) var(--space-4);
+  color: var(--fg-dim);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  /* Três linhas: descrições do pipeline passam de 200 caracteres e, soltas,
+     fazem cada card ter uma altura diferente. */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.stats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 0 var(--space-5) var(--space-4);
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+}
+.stat {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.statNum {
+  color: var(--fg-dim);
+  font-family: var(--font-mono);
+}
+.statErr {
+  color: var(--error);
+}
+.idle {
+  color: var(--fg-faint);
+  font-style: normal;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-3) var(--space-5);
+  border-top: 1px solid var(--divider);
+}
+.spacer {
+  flex: 1;
+}
+
+/* ─── Lista (a mesma informação, densa) ─────────────────────────────────── */
+.rowMark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+.rowName {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}

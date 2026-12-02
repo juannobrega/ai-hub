@@ -1,31 +1,88 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { Agent, Page } from '../api/types'
-import { Badge } from '../components/StatusBadge'
+import { AgentCard, AgentRow } from '../agents/AgentCard'
+import { loadViewMode, saveViewMode, type ViewMode } from '../agents/viewMode'
+import cards from '../agents/AgentCard.module.css'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { ErrorState } from '../components/ErrorState'
 import { TableSkeleton } from '../components/Skeleton'
-import { plural, relative } from '../components/format'
+import { plural, usd } from '../components/format'
 import { AgentIcon } from '../layout/icons'
 import { SectionPage } from '../layout/SectionPage'
 import { Tooltip } from '../ui/Tooltip'
+import styles from './AgentsPage.module.css'
 
-const CICLO = {
-  published: { tone: 'ok' as const, label: 'publicado' },
-  draft: { tone: 'neutral' as const, label: 'rascunho' },
-  deprecated: { tone: 'error' as const, label: 'descontinuado' },
+type Filtro = 'todos' | 'published' | 'draft'
+
+const FILTROS: { id: Filtro; label: string }[] = [
+  { id: 'todos', label: 'Todos' },
+  { id: 'published', label: 'Publicados' },
+  { id: 'draft', label: 'Rascunhos' },
+]
+
+function GridIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <rect x="3" y="3" width="8" height="8" rx="2" />
+      <rect x="13" y="3" width="8" height="8" rx="2" />
+      <rect x="3" y="13" width="8" height="8" rx="2" />
+      <rect x="13" y="13" width="8" height="8" rx="2" />
+    </svg>
+  )
+}
+
+function ListIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+      <rect x="3" y="5" width="18" height="2.4" rx="1.2" />
+      <rect x="3" y="10.8" width="18" height="2.4" rx="1.2" />
+      <rect x="3" y="16.6" width="18" height="2.4" rx="1.2" />
+    </svg>
+  )
 }
 
 export function AgentsPage() {
   const navigate = useNavigate()
+  const [view, setView] = useState<ViewMode>(loadViewMode)
+  const [busca, setBusca] = useState('')
+  const [filtro, setFiltro] = useState<Filtro>('todos')
+
+  useEffect(() => saveViewMode(view), [view])
+
   const agentes = useQuery({
     queryKey: ['agents'],
     queryFn: () => api<Page<Agent>>('/v1/agents'),
   })
 
-  const linhas = agentes.data?.data ?? []
+  const todos = useMemo(() => agentes.data?.data ?? [], [agentes.data])
+
+  // Filtro no cliente: o catálogo cabe numa página, e filtrar local responde
+  // a cada tecla sem ida ao servidor.
+  const linhas = useMemo(() => {
+    const termo = busca.trim().toLowerCase()
+    return todos.filter((a) => {
+      if (filtro !== 'todos' && a.lifecycle !== filtro) return false
+      if (!termo) return true
+      return (
+        a.name.toLowerCase().includes(termo) ||
+        a.slug.includes(termo) ||
+        a.description.toLowerCase().includes(termo) ||
+        (a.model_ref ?? '').toLowerCase().includes(termo)
+      )
+    })
+  }, [todos, busca, filtro])
+
+  const custoTotal = useMemo(() => {
+    const comCusto = linhas.filter((a) => a.cost_7d !== null)
+    if (comCusto.length === 0) return null
+    return comCusto.reduce((soma, a) => soma + Number(a.cost_7d), 0)
+  }, [linhas])
+
+  const execucoes = useMemo(() => linhas.reduce((s, a) => s + a.runs_7d, 0), [linhas])
 
   return (
     <SectionPage
@@ -36,14 +93,31 @@ export function AgentsPage() {
           Criar agente
         </Button>
       }
-      meta={linhas.length > 0 ? <span>{plural(linhas.length, 'agente')}</span> : null}
+      meta={
+        todos.length > 0 ? (
+          <>
+            <span>{plural(linhas.length, 'agente')}</span>
+            {execucoes > 0 ? (
+              <Tooltip content="Execuções e custo somados dos últimos 7 dias, para os agentes visíveis">
+                <span>
+                  {plural(execucoes, 'execução', 'execuções')} · {usd(custoTotal, 4)} em 7 dias
+                </span>
+              </Tooltip>
+            ) : null}
+          </>
+        ) : null
+      }
     >
-      <div className="panel">
-        {agentes.isPending ? (
+      {agentes.isPending ? (
+        <div className="panel">
           <TableSkeleton rows={3} cols={4} />
-        ) : agentes.isError ? (
+        </div>
+      ) : agentes.isError ? (
+        <div className="panel">
           <ErrorState error={agentes.error} onRetry={() => void agentes.refetch()} />
-        ) : linhas.length === 0 ? (
+        </div>
+      ) : todos.length === 0 ? (
+        <div className="panel">
           <EmptyState
             icon={<AgentIcon width={28} height={28} />}
             title="Nenhum agente ainda"
@@ -54,61 +128,102 @@ export function AgentsPage() {
               </Button>
             }
           />
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Agente</th>
-                <th>Caminho</th>
-                <th>Modelo</th>
-                <th>Versão</th>
-                <th>Status</th>
-                <th className="right">Atualizado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {linhas.map((a) => {
-                const ciclo = CICLO[a.lifecycle] ?? CICLO.draft
-                return (
-                  <tr key={a.id}>
-                    <td>
-                      <div style={{ fontWeight: 500 }}>{a.name}</div>
-                      <div className="muted" style={{ fontSize: 'var(--text-sm)' }}>
-                        {a.description.slice(0, 90)}
-                        {a.description.length > 90 ? '…' : ''}
-                      </div>
-                    </td>
-                    <td>
-                      {a.lifecycle === 'published' ? (
-                        <Link to={`/a/${a.url_path}`} className="mono">
-                          /a/{a.url_path}
-                        </Link>
-                      ) : (
-                        <Tooltip content="O chat só abre depois de publicado.">
-                          <span className="mono muted">/a/{a.url_path}</span>
-                        </Tooltip>
-                      )}
-                    </td>
-                    <td className="mono muted">{a.model_ref ?? '—'}</td>
-                    <td className="muted">
-                      {a.current_version !== null ? `v${a.current_version}` : '—'}
-                      {a.draft_version !== null ? (
-                        <Tooltip content="Há uma versão em rascunho, ainda não publicada.">
-                          <span className="muted"> · rascunho v{a.draft_version}</span>
-                        </Tooltip>
-                      ) : null}
-                    </td>
-                    <td>
-                      <Badge tone={ciclo.tone} label={ciclo.label} />
-                    </td>
-                    <td className="right muted">{relative(a.updated_at)}</td>
+        </div>
+      ) : (
+        <>
+          <div className={styles.bar}>
+            <div className={styles.search}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" strokeLinecap="round" />
+              </svg>
+              <input
+                className={styles.searchInput}
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar por nome, descrição ou modelo…"
+                aria-label="Buscar agentes"
+              />
+            </div>
+
+            <div className={styles.filters} role="group" aria-label="Filtrar por ciclo de vida">
+              {FILTROS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={filtro === f.id}
+                  onClick={() => setFiltro(f.id)}
+                  className={[styles.filter, filtro === f.id ? styles.filterOn : ''].join(' ')}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className={styles.views} role="group" aria-label="Modo de visualização">
+              <Tooltip content="Cards">
+                <button
+                  type="button"
+                  aria-pressed={view === 'cards'}
+                  aria-label="Ver em cards"
+                  onClick={() => setView('cards')}
+                  className={[styles.view, view === 'cards' ? styles.viewOn : ''].join(' ')}
+                >
+                  <GridIcon />
+                </button>
+              </Tooltip>
+              <Tooltip content="Lista densa">
+                <button
+                  type="button"
+                  aria-pressed={view === 'list'}
+                  aria-label="Ver em lista"
+                  onClick={() => setView('list')}
+                  className={[styles.view, view === 'list' ? styles.viewOn : ''].join(' ')}
+                >
+                  <ListIcon />
+                </button>
+              </Tooltip>
+            </div>
+          </div>
+
+          {linhas.length === 0 ? (
+            <div className="panel">
+              <p className={styles.nothing}>
+                Nenhum agente corresponde a “{busca}”
+                {filtro !== 'todos' ? ' com esse filtro' : ''}.
+              </p>
+            </div>
+          ) : view === 'cards' ? (
+            <div className={cards.grid}>
+              {linhas.map((a) => (
+                <AgentCard key={a.id} agent={a} />
+              ))}
+            </div>
+          ) : (
+            <div className="panel">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Agente</th>
+                    <th>Caminho</th>
+                    <th>Modelo</th>
+                    <th>Versão</th>
+                    <th className="right">Runs 7d</th>
+                    <th className="right">Custo 7d</th>
+                    <th>Status</th>
+                    <th className="right">Atualizado</th>
                   </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        )}
-      </div>
+                </thead>
+                <tbody>
+                  {linhas.map((a) => (
+                    <AgentRow key={a.id} agent={a} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </SectionPage>
   )
 }

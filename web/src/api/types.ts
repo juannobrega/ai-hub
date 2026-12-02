@@ -162,6 +162,13 @@ export interface Agent {
   tool_count: number
   created_at: string
   updated_at: string
+
+  /** Uso dos últimos 7 dias, para o card do catálogo. */
+  runs_7d: number
+  /** Nulo quando nenhuma execução teve custo apurado — diferente de zero. */
+  cost_7d: number | string | null
+  errors_7d: number
+  last_run_at: string | null
 }
 
 export interface PublicAgent {
@@ -271,4 +278,47 @@ export interface Conversation {
   created_at: string
   message_count: number
   messages?: ChatMessage[]
+}
+
+// ─── Linha do tempo do agente ───────────────────────────────────────────────
+
+export interface VersionDiff {
+  capabilities_added: string[]
+  capabilities_removed: string[]
+  capabilities_reworded: string[]
+  tools_added: string[]
+  tools_removed: string[]
+  model_from: string | null
+  model_to: string | null
+  fallbacks_changed: boolean
+  limits_changed: string[]
+  params_changed: string[]
+  prompt_delta_chars: number
+  prompt_changed: boolean
+}
+
+export interface TimelineEntry {
+  version: number
+  created_at: string
+  published_at: string | null
+  is_current: boolean
+  /** O que ficou gravado quando a versão nasceu. */
+  changelog: string
+  /** Recalculado do diff real na leitura — é o que a tela mostra. */
+  summary: string
+  origin: 'pipeline' | 'manual'
+  capabilities: string[]
+  diff: VersionDiff
+  model_ref: string | null
+  tool_count: number
+  runs: number
+  cost_usd: number | string | null
+  errors: number
+}
+
+export interface AgentTimeline {
+  agent_slug: string
+  agent_name: string
+  /** Da mais recente para a mais antiga. */
+  entries: TimelineEntry[]
 }

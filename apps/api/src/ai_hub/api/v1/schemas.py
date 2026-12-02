@@ -1,6 +1,7 @@
 """Schemas de entrada e saída da API v1."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -466,6 +467,61 @@ class AgentOut(ORMModel):
     tool_count: int = 0
     created_at: datetime
     updated_at: datetime
+
+    # Uso recente — o card do catálogo mostra o agente vivo, não só o
+    # cadastro. Janela de 7 dias.
+    runs_7d: int = 0
+    cost_7d: Decimal | None = None
+    """Nulo quando nenhum run teve custo conhecido; zero afirmaria gratuidade."""
+    errors_7d: int = 0
+    last_run_at: datetime | None = None
+
+
+class VersionDiffOut(BaseModel):
+    """O que mudou de uma versão para a anterior, campo a campo."""
+
+    capabilities_added: list[str] = []
+    capabilities_removed: list[str] = []
+    capabilities_reworded: list[str] = []
+    tools_added: list[str] = []
+    tools_removed: list[str] = []
+    model_from: str | None = None
+    model_to: str | None = None
+    fallbacks_changed: bool = False
+    limits_changed: list[str] = []
+    params_changed: list[str] = []
+    prompt_delta_chars: int = 0
+    prompt_changed: bool = False
+
+
+class TimelineEntry(BaseModel):
+    """Uma versão na linha do tempo do agente."""
+
+    version: int
+    created_at: datetime
+    published_at: datetime | None = None
+    is_current: bool = False
+    changelog: str
+    summary: str
+    """Recalculado na leitura a partir do diff real, e não lido do banco: as
+    versões criadas antes do diff existir têm changelog genérico gravado."""
+    origin: Literal["pipeline", "manual"]
+    capabilities: list[str] = []
+    diff: VersionDiffOut
+    model_ref: str | None = None
+    tool_count: int = 0
+    # Uso atribuído a esta versão — mostra se a versão nova foi de fato
+    # exercitada antes de virar a corrente.
+    runs: int = 0
+    cost_usd: Decimal | None = None
+    errors: int = 0
+
+
+class AgentTimeline(BaseModel):
+    agent_slug: str
+    agent_name: str
+    entries: list[TimelineEntry]
+    """Da mais recente para a mais antiga."""
 
 
 class PublishRequest(BaseModel):

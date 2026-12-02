@@ -8,8 +8,10 @@ ponteiro. É o que permite reproduzir um run antigo e avaliar por versão.
 """
 
 import json
-from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator, Sequence
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from typing import NamedTuple
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, status
@@ -22,6 +24,7 @@ from ai_hub.api.deps import CurrentPrincipal, Db
 from ai_hub.api.v1.schemas import (
     AgentCreate,
     AgentOut,
+    AgentTimeline,
     AgentUpdate,
     AgentVersionIn,
     AgentVersionOut,
@@ -29,10 +32,14 @@ from ai_hub.api.v1.schemas import (
     InvokeResponse,
     Page,
     PublishRequest,
+    TimelineEntry,
+    VersionDiffOut,
 )
-from ai_hub.db.models import Agent, AgentVersion, AuditLog, Model, Team
+from ai_hub.db.models import Agent, AgentVersion, AuditLog, Model, Run, Team
 from ai_hub.db.session import get_sessionmaker
+from ai_hub.domain.changelog import Snapshot, diff, summarize
 from ai_hub.logging import get_logger
+from ai_hub.pipeline.materialize import snapshot_of
 from ai_hub.providers.base import Message
 from ai_hub.runtime.agent import AgentRunner, load_version
 from ai_hub.runtime.events import RunEvent, RunFailed, RunFinished
@@ -46,8 +53,64 @@ log = get_logger(__name__)
 # ─── Serialização ───────────────────────────────────────────────────────────
 
 
-async def _to_out(session: Db, agent: Agent) -> AgentOut:
+class _Uso(NamedTuple):
+    """Uso de um agente nos últimos 7 dias, para o card do catálogo."""
+
+    runs: int
+    cost: Decimal | None
+    errors: int
+    last_run_at: datetime | None
+
+
+async def _uso_recente(session: Db, agent_ids: Sequence[UUID]) -> dict[UUID, _Uso]:
+    """Agrega runs por agente em **uma** consulta.
+
+    Uma consulta por card transformaria um catálogo de 50 agentes em 50
+    idas ao banco só para desenhar a lista.
+
+    O custo soma apenas o que tem preço conhecido, e `cost` volta nulo quando
+    nenhum run teve custo apurado — zero diria que rodou de graça, que é
+    diferente de não saber (mesma regra de `Model.price_in_per_mtok`).
+    """
+    if not agent_ids:
+        return {}
+    desde = datetime.now(UTC) - timedelta(days=7)
+    linhas = (
+        await session.execute(
+            select(
+                Run.subject_id,
+                func.count().label("runs"),
+                func.sum(Run.cost_usd).label("custo"),
+                func.count(Run.cost_usd).label("com_custo"),
+                func.count().filter(Run.status == "failed").label("erros"),
+                func.max(Run.queued_at).label("ultimo"),
+            )
+            .where(
+                Run.subject_kind == "agent",
+                Run.subject_id.in_(agent_ids),
+                Run.queued_at >= desde,
+            )
+            .group_by(Run.subject_id)
+        )
+    ).all()
+    return {
+        linha.subject_id: _Uso(
+            runs=int(linha.runs),
+            cost=linha.custo if linha.com_custo else None,
+            errors=int(linha.erros),
+            last_run_at=linha.ultimo,
+        )
+        for linha in linhas
+    }
+
+
+async def _to_out(session: Db, agent: Agent, uso: _Uso | None = None) -> AgentOut:
     out = AgentOut.model_validate(agent)
+    if uso is not None:
+        out.runs_7d = uso.runs
+        out.cost_7d = uso.cost
+        out.errors_7d = uso.errors
+        out.last_run_at = uso.last_run_at
     for attr, version_id in (
         ("current_version", agent.current_version_id),
         ("draft_version", agent.draft_version_id),
@@ -178,7 +241,10 @@ async def list_agents(
     total = (
         await session.execute(select(func.count()).select_from(Agent).where(*filtros))
     ).scalar_one()
-    return Page[AgentOut](data=[await _to_out(session, a) for a in agentes], total=int(total))
+    uso = await _uso_recente(session, [a.id for a in agentes])
+    return Page[AgentOut](
+        data=[await _to_out(session, a, uso.get(a.id)) for a in agentes], total=int(total)
+    )
 
 
 @router.post(
@@ -262,6 +328,90 @@ async def update_agent(
 
 
 # ─── Versões ────────────────────────────────────────────────────────────────
+
+
+@router.get(
+    "/{id_or_slug}/timeline",
+    response_model=AgentTimeline,
+    summary="Linha do tempo do agente",
+)
+async def timeline(id_or_slug: str, session: Db, principal: CurrentPrincipal) -> AgentTimeline:
+    """Como o agente chegou até aqui: o que cada versão ganhou, e se rodou.
+
+    O resumo é **recalculado** a partir do diff entre versões, em vez de lido
+    da coluna `changelog`. Duas razões: as versões criadas antes do diff
+    existir têm changelog genérico gravado, e um resumo derivado da
+    configuração não pode divergir dela.
+    """
+    agent = await _load(session, principal, id_or_slug)
+    versoes = list(
+        (
+            await session.execute(
+                select(AgentVersion)
+                .where(AgentVersion.agent_id == agent.id)
+                .order_by(AgentVersion.version)
+            )
+        ).scalars()
+    )
+
+    uso = {
+        linha.subject_version: linha
+        for linha in (
+            await session.execute(
+                select(
+                    Run.subject_version,
+                    func.count().label("runs"),
+                    func.sum(Run.cost_usd).label("custo"),
+                    func.count(Run.cost_usd).label("com_custo"),
+                    func.count().filter(Run.status == "failed").label("erros"),
+                )
+                .where(Run.subject_kind == "agent", Run.subject_id == agent.id)
+                .group_by(Run.subject_version)
+            )
+        ).all()
+    }
+
+    entradas: list[TimelineEntry] = []
+    anterior: Snapshot | None = None
+    for versao in versoes:
+        atual = await snapshot_of(session, versao)
+        mudanca = diff(anterior, atual)
+        estat = uso.get(versao.version)
+        entradas.append(
+            TimelineEntry(
+                version=versao.version,
+                created_at=versao.created_at,
+                published_at=versao.published_at,
+                is_current=versao.id == agent.current_version_id,
+                changelog=versao.changelog or "",
+                summary=summarize(mudanca, first=anterior is None),
+                origin="pipeline" if versao.pipeline_id else "manual",
+                capabilities=list(atual.capabilities),
+                diff=VersionDiffOut(
+                    capabilities_added=list(mudanca.capabilities_added),
+                    capabilities_removed=list(mudanca.capabilities_removed),
+                    capabilities_reworded=list(mudanca.capabilities_reworded),
+                    tools_added=list(mudanca.tools_added),
+                    tools_removed=list(mudanca.tools_removed),
+                    model_from=mudanca.model_from,
+                    model_to=mudanca.model_to,
+                    fallbacks_changed=mudanca.fallbacks_changed,
+                    limits_changed=list(mudanca.limits_changed),
+                    params_changed=list(mudanca.params_changed),
+                    prompt_delta_chars=mudanca.prompt_delta_chars,
+                    prompt_changed=mudanca.prompt_changed,
+                ),
+                model_ref=atual.model_ref or None,
+                tool_count=len(atual.tools),
+                runs=int(estat.runs) if estat else 0,
+                cost_usd=(estat.custo if estat and estat.com_custo else None),
+                errors=int(estat.erros) if estat else 0,
+            )
+        )
+        anterior = atual
+
+    entradas.reverse()
+    return AgentTimeline(agent_slug=agent.slug, agent_name=agent.name, entries=entradas)
 
 
 @router.get(

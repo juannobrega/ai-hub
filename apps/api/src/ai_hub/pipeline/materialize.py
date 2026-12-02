@@ -12,10 +12,11 @@ O agente nasce `draft` e só vira `published` na etapa de publicação.
 import re
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai_hub.db.models import Agent, AgentPipeline, AgentVersion
+from ai_hub.db.models import Agent, AgentPipeline, AgentVersion, Model
+from ai_hub.domain.changelog import Snapshot, diff, summarize
 from ai_hub.logging import get_logger
 from ai_hub.pipeline.contracts import AgentSpecification
 
@@ -59,6 +60,53 @@ async def _unique_slug(session: AsyncSession, workspace_id: UUID, desejado: str)
     raise RuntimeError("não foi possível achar um slug livre")
 
 
+def _capacidades(blueprint: dict[str, object] | None) -> tuple[str, ...]:
+    """As capacidades de uma versão são os requisitos funcionais do blueprint.
+
+    É a lista que o pipeline produz respondendo "o que o agente precisa saber
+    fazer", então é também a resposta certa para "o que esta versão ganhou".
+    """
+    if not isinstance(blueprint, dict):
+        return ()
+    requisitos = blueprint.get("requirements")
+    if not isinstance(requisitos, dict):
+        return ()
+    funcionais = requisitos.get("functional")
+    if not isinstance(funcionais, list):
+        return ()
+    return tuple(str(f) for f in funcionais)
+
+
+async def snapshot_of(session: AsyncSession, versao: AgentVersion) -> Snapshot:
+    """Snapshot de uma versão já gravada, para comparar com a próxima."""
+    modelo = await session.get(Model, versao.model_id)
+    return Snapshot(
+        capabilities=_capacidades(versao.blueprint),
+        model_ref=modelo.model_ref if modelo else "",
+        fallbacks=tuple(str(m) for m in versao.fallback_model_ids),
+        tools=tuple(str(t.get("tool", "")) for t in versao.tool_bindings),
+        limits=dict(versao.limits),
+        params=dict(versao.params),
+        prompt=versao.system_prompt,
+    )
+
+
+def snapshot_of_spec(spec: AgentSpecification, blueprint: dict[str, object] | None) -> Snapshot:
+    return Snapshot(
+        capabilities=_capacidades(blueprint),
+        model_ref=spec.model.model_ref,
+        fallbacks=tuple(spec.model.fallback_model_ids),
+        tools=tuple(t.tool for t in spec.tools),
+        limits={
+            "max_iterations": spec.execution.max_iterations,
+            "timeout_s": spec.execution.timeout_s,
+            "max_cost_usd": spec.execution.max_cost_usd,
+        },
+        params=dict(spec.model.parameters),
+        prompt=spec.instructions.system,
+    )
+
+
 async def ensure_draft_agent(
     session: AsyncSession, pipeline: AgentPipeline, spec: AgentSpecification
 ) -> tuple[Agent, AgentVersion]:
@@ -92,14 +140,33 @@ async def ensure_draft_agent(
         agent.name = spec.identity.name
         agent.description = spec.identity.description
 
-    numero = (
-        (
-            await session.execute(
-                select(func.max(AgentVersion.version)).where(AgentVersion.agent_id == agent.id)
-            )
-        ).scalar_one()
-        or 0
-    ) + 1
+    anterior = (
+        await session.execute(
+            select(AgentVersion)
+            .where(AgentVersion.agent_id == agent.id)
+            .order_by(AgentVersion.version.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    # Versão que não muda nada não deve existir: polui a linha do tempo e faz
+    # o histórico mentir sobre quantas vezes o agente evoluiu. Aconteceu de
+    # verdade — uma volta de otimização gerou uma v2 idêntica à v1 em todos os
+    # campos, inclusive no md5 da especificação.
+    mudanca = diff(
+        await snapshot_of(session, anterior) if anterior else None,
+        snapshot_of_spec(spec, pipeline.blueprint),
+    )
+    if anterior is not None and mudanca.empty:
+        log.info(
+            "otimização não alterou nada; versão reaproveitada",
+            agente=agent.slug,
+            versao=anterior.version,
+        )
+        agent.draft_version_id = anterior.id
+        return agent, anterior
+
+    numero = (anterior.version if anterior else 0) + 1
 
     versao = AgentVersion(
         agent_id=agent.id,
@@ -118,11 +185,7 @@ async def ensure_draft_agent(
         specification=spec.model_dump(mode="json", by_alias=True),
         blueprint=pipeline.blueprint,
         pipeline_id=pipeline.id,
-        changelog=(
-            "Gerada pelo pipeline de criação."
-            if numero == 1
-            else "Ajustada pela otimização do pipeline."
-        ),
+        changelog=summarize(mudanca, first=anterior is None),
         created_by=pipeline.created_by,
     )
     session.add(versao)

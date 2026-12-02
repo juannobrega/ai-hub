@@ -7,6 +7,7 @@ import { ToastProvider } from './components/Toast'
 import { KnowledgeIcon, RoutineIcon, RunIcon, ToolIcon, WorkflowIcon } from './layout/icons'
 import { AppLayout } from './layout/AppLayout'
 import { AgentChatPage } from './pages/AgentChatPage'
+import { AgentDetailPage } from './pages/AgentDetailPage'
 import { AgentsPage } from './pages/AgentsPage'
 import { CreateAgentPage } from './pages/CreateAgentPage'
 import { CredentialsPage } from './pages/CredentialsPage'
@@ -40,6 +41,7 @@ export function App() {
                 <Route index element={<HomePage />} />
                 <Route path="/agentes" element={<AgentsPage />} />
                 <Route path="/agentes/novo" element={<CreateAgentPage />} />
+                <Route path="/agentes/:slug" element={<AgentDetailPage />} />
                 <Route
                   path="/bases"
                   element={
