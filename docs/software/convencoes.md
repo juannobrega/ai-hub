@@ -49,36 +49,60 @@ a suíte de contrato roda os mesmos testes contra todos.
 
 ## Frontend (TypeScript)
 
-**Estrutura.**
+Vite + React + React Router + CSS Modules + Radix, no padrão do Lognix
+([ADR-0027](../planning/05-decisoes/adr.md#adr-0027)).
+
+**Estrutura.** Primitivo em `ui/`, compartilhado do app em `components/`,
+moldura em `layout/`, e **uma pasta por feature** com seus próprios
+componentes, CSS e testes:
 
 ```
-app/           rotas (App Router)
-components/
-  shell/       AppShell, Sidebar, Topbar, PageHeader
-  ui/          design system: Button, StatusBadge, EmptyState, …
-lib/           cliente de API, tipos, tokens de entidade
-messages/      strings pt-BR
+src/
+├── styles/      tokens.css + global.css
+├── api/         client.ts + types.ts
+├── ui/          Radix embrulhado: Select, Menu, Switch, Tooltip, Dialog, Combobox
+├── components/  Button, Field, StatusBadge, Toast, EmptyState, format
+├── layout/      AppLayout, NavGroup, navigation, useTheme, icons
+├── providers/   a feature inteira, inclusive chain.ts e chain.test.ts
+├── auth/        LoginPage
+└── pages/       uma por rota
 ```
+
+**CSS Modules co-localizados.** Cada componente leva o seu `*.module.css` ao
+lado. Nada de classe utilitária: o CSS fica legível e ninguém precisa decorar
+abreviação.
 
 **Cor.** Nenhum componente usa cor literal — só token de
-[`globals.css`](../../web/app/globals.css). Cor é informação: status e ação
-primária, nada mais ([design system](../planning/01-produto/design-system.md)).
+[`tokens.css`](../../web/src/styles/tokens.css). Cor é informação: status e
+ação primária, nada mais.
 
-**Status.** Sempre pelo `StatusBadge`, que é a fonte única dos seis estados
-visuais. Nenhuma tela inventa o sétimo, e status nunca é comunicado só por cor.
+**Status.** Sempre pelo `StatusBadge`, fonte única dos estados visuais, e
+nunca comunicado só por cor — o rótulo textual sempre acompanha.
 
-**Ícones.** Sempre de `lib/entities.ts`. A mesma entidade usa o mesmo ícone em
-navegação, tabela, header, grafo e busca.
+**Regra testável sai do componente.** A lógica da cadeia de fallback vive em
+`providers/chain.ts`, com teste ao lado. Regra dentro de JSX não é testável, e
+o que não é testado diverge.
 
-**Erros.** `ApiError` carrega o Problem Details inteiro; `ErrorState` mostra
-`title`, `detail` e `type`. Nunca "algo deu errado".
+**Toda mutação dá retorno.** `useToast` em cada `onSuccess` e `onError`. Ação
+que muda estado sem confirmar visível deixa a pessoa clicando duas vezes.
+
+**Controle desabilitado explica o motivo.** Tooltip com a razão, sempre. É o
+que mais gera chamado quando falta.
+
+**Erros.** `ApiError` carrega o Problem Details inteiro, com `fieldError()`
+para ligar a validação ao campo; `ErrorState` mostra `title`, `detail` e
+`type`. Nunca "algo deu errado".
 
 **Estados de lista.** Carregando (skeleton com a geometria final), vazio
 (explicando o conceito e oferecendo o próximo passo) e erro são variantes do
 próprio componente, não telas separadas.
 
+**Caminho relativo sempre.** O cliente chama `/api/...`; quem resolve o
+destino é o proxy (Vite em desenvolvimento, nginx em produção). Não há URL de
+API no navegador, e portanto não há CORS.
+
 **Regra de fronteira.** Nenhuma regra de domínio no frontend. A API é a única
-fronteira — cláusula sobrevivente da ADR-0010.
+fronteira — cláusula que sobreviveu a todas as trocas de stack.
 
 ## Git
 

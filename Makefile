@@ -80,15 +80,16 @@ check: ## Verifica conectividade com as dependências
 	$(DC) exec api ai-hub check
 
 .PHONY: test
-test: ## Roda os testes do backend
+test: ## Roda os testes do backend e do frontend
 	$(DC) exec api pytest -q
+	$(DC) exec web npx vitest run
 
 .PHONY: lint
 lint: ## ruff + mypy (backend) e tsc (frontend)
 	$(DC) exec api ruff check src tests
 	$(DC) exec api ruff format --check src tests
 	$(DC) exec api mypy src
-	$(DC) exec web npx tsc --noEmit
+	$(DC) exec web npx tsc -b --noEmit
 
 .PHONY: fmt
 fmt: ## Formata o backend

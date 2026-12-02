@@ -1,29 +1,39 @@
 {
   "name": "ai-hub-web",
-  "version": "0.1.0",
   "private": true,
+  "version": "0.1.0",
+  "type": "module",
   "scripts": {
-    "dev": "next dev --port 3000",
-    "build": "next build",
-    "start": "next start --port 3000",
-    "typecheck": "tsc --noEmit",
-    "lint": "next lint"
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
-    "next": "^15",
+    "@fontsource-variable/geist": "^5",
+    "@fontsource-variable/geist-mono": "^5",
+    "@radix-ui/react-dialog": "^1",
+    "@radix-ui/react-dropdown-menu": "^2",
+    "@radix-ui/react-popover": "^1",
+    "@radix-ui/react-select": "^2",
+    "@radix-ui/react-switch": "^1",
+    "@radix-ui/react-tooltip": "^1",
+    "@tanstack/react-query": "^5",
     "react": "^19",
     "react-dom": "^19",
-    "@tanstack/react-query": "^5",
-    "lucide-react": "^0",
-    "clsx": "^2",
-    "tailwind-merge": "^2"
+    "react-router-dom": "^7"
   },
   "devDependencies": {
-    "typescript": "^5",
+    "@testing-library/jest-dom": "^6",
+    "@testing-library/react": "^16",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "tailwindcss": "^4",
-    "@tailwindcss/postcss": "^4"
+    "@vitejs/plugin-react": "^4",
+    "jsdom": "^25",
+    "typescript": "~5.7",
+    "vite": "^6",
+    "vitest": "^3"
   }
 }

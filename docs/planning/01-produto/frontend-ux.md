@@ -2,12 +2,16 @@
 
 > **Status:** especificação funcional. Define **estrutura, telas, estados e
 > comportamento**.
-> **Stack decidida:** Next.js + TypeScript + Tailwind + shadcn/ui
-> ([ADR-0013](../05-decisoes/adr.md#adr-0013)).
-> **Design visual:** tokens, tipografia, cor e componentes em
-> [Design system](design-system.md) ([ADR-0014](../05-decisoes/adr.md#adr-0014)) —
-> decidido por Claude Opus 5 em 2026-12-01, após o dono do produto transferir a decisão
-> de frontend.
+> **Stack:** Vite + React + React Router + CSS Modules + Radix, no padrão do
+> Lognix ([ADR-0027](../05-decisoes/adr.md#adr-0027)).
+> **Design visual:** os valores vivem em
+> [`web/src/styles/tokens.css`](../../../web/src/styles/tokens.css); os
+> princípios, em [Design system](design-system.md).
+>
+> **Atenção:** os wireframes abaixo foram desenhados antes da ADR-0027 e mostram
+> uma barra superior que **não existe** mais — a marca ficou no topo da lateral e
+> o usuário no rodapé dela. A organização das telas e o conteúdo de cada uma
+> seguem valendo; a moldura, não.
 
 ## 1. Modelo mental: portal, não dashboard
 

@@ -35,7 +35,7 @@ docker compose exec api ai-hub seed --email voce@empresa.com --password '...'
 | `api` | FastAPI | Hot reload: `./apps/api/src` montado por volume |
 | `worker` | Arq | Fila escolhida por `WORKER_QUEUE`; uma réplica por fila |
 | `scheduler` | Varredura de rotinas | **Singleton** por `pg_advisory_lock` ([ADR-0015](../planning/05-decisoes/adr.md#adr-0015)). Não escale além de 1: réplicas extras ficam em espera, não dividem trabalho |
-| `web` | Next.js | Hot reload por volume, montado diretório a diretório para preservar o `node_modules` da imagem |
+| `web` | Vite + React | Hot reload por volume. O navegador chama sempre `/api/...` e o **proxy do Vite** encaminha para a API — sem CORS e sem cookie entre portas ([ADR-0027](../planning/05-decisoes/adr.md#adr-0027)) |
 
 Apenas o serviço `api` declara `build:`; `migrate`, `worker` e `scheduler`
 reutilizam a mesma imagem (`ai-hub-api:dev`). Quatro serviços construindo a
@@ -60,18 +60,23 @@ cujo motivo é concreto.
 > foi validado. É a porta mais disputada que existe. A gRPC (50051) é
 > obrigatória — o cliente Python v4 do Weaviate a usa para batch e busca.
 
-> **`NEXT_PUBLIC_API_URL` é `http://localhost:8000`, não `http://api:8000`.**
-> Quem faz essa chamada é o navegador, que roda no host e não resolve nomes da
-> rede do Docker.
+> **Não há variável de URL da API.** O frontend usa caminho relativo e o proxy
+> resolve o destino: o Vite em desenvolvimento (`API_PROXY_TARGET`), o nginx em
+> produção. Isso mantém o código do navegador idêntico nos dois ambientes e
+> elimina CORS.
 
 ## Qualidade
 
 ```bash
-make test      # pytest no container da api
+make test      # pytest (backend) e vitest (frontend)
 make lint      # ruff + mypy (backend) e tsc (frontend)
 make fmt       # formata o backend
 make verify    # tudo acima + conectividade com as dependências
 ```
+
+O frontend tem testes **co-localizados**: `chain.test.ts` ao lado de
+`chain.ts`. A lógica da cadeia de fallback mora fora do componente justamente
+para poder ser testada.
 
 ## Migrações
 
@@ -105,10 +110,14 @@ Mesmos Dockerfiles, target `prod`:
 make build-prod
 ```
 
-Diferenças em relação a `dev`: pacote instalado (não editável), sem ferramentas
-de desenvolvimento, processo com usuário sem privilégio (`aihub` / `nextjs`),
-`uvicorn --workers 2`, Next.js em `output: standalone`, e **log em JSON por
-linha** em vez de legível.
+Diferenças em relação a `dev`:
+
+- **API:** pacote instalado (não editável), sem ferramentas de desenvolvimento,
+  processo com usuário sem privilégio (`aihub`), `uvicorn --workers 2`, e
+  **log em JSON por linha** em vez de legível.
+- **Web:** estáticos construídos e servidos por **nginx**, que também encaminha
+  `/api` para a API. Assets com hash recebem cache de um ano; o `index.html`,
+  `no-store` — é ele que aponta para a versão nova dos assets.
 
 ## Validação executada
 

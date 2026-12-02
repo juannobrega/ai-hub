@@ -1,0 +1,161 @@
+.order {
+  width: 1%;
+  white-space: nowrap;
+  color: var(--fg-faint);
+}
+.position {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--control-bg);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+.primary {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.out {
+  color: var(--fg-faint);
+}
+.arrows {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-right: var(--space-3);
+  vertical-align: middle;
+}
+.arrow {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 13px;
+  padding: 0;
+  border: 1px solid var(--control-border);
+  background: var(--control-bg);
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+.arrow:first-child {
+  border-radius: 5px 5px 0 0;
+  border-bottom: 0;
+}
+.arrow:last-child {
+  border-radius: 0 0 5px 5px;
+}
+.arrow:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+.arrow:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  /* Puxa a seta para a borda da célula: solta no meio, parece pertencer à
+     coluna de ordem. */
+  margin-left: -6px;
+}
+.expand {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+.expand:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.chevron {
+  transition: transform 130ms ease;
+}
+.chevronOpen {
+  transform: rotate(90deg);
+}
+.tile {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--control-bg);
+  color: var(--tint, var(--fg-dim));
+}
+.title {
+  font-weight: 500;
+}
+.sub {
+  color: var(--fg-faint);
+  font-size: var(--text-sm);
+}
+.chain {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 190px;
+  padding: 1px 6px;
+  border: 1px solid var(--control-border);
+  border-radius: 5px;
+  background: var(--control-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+}
+.stepLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stepIndex {
+  color: var(--fg-faint);
+  font-family: var(--font-ui);
+  font-weight: 600;
+}
+.none {
+  color: var(--warn);
+  font-size: var(--text-sm);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-4);
+  white-space: nowrap;
+}
+.detail > td {
+  padding: 0 var(--space-5) var(--space-5);
+  background: var(--canvas);
+}
+.problem {
+  /* Sem corte: a parte acionável de uma mensagem de erro costuma estar no
+     fim. "…is deprecated for this mod" esconde justamente o que resolve. */
+  max-width: 46ch;
+  margin-top: 3px;
+  color: var(--error);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}

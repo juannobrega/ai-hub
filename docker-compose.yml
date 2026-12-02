@@ -216,6 +216,8 @@ services:
     networks: [ai-hub]
 
   # ─── Frontend ──────────────────────────────────────────────────────────────
+  # Vite em modo dev. O navegador chama sempre `/api/...`, e o proxy do Vite
+  # encaminha para o contêiner da API — sem CORS e sem cookie entre portas.
   web:
     build:
       context: ./web
@@ -224,21 +226,18 @@ services:
     container_name: ai-hub-web
     restart: unless-stopped
     environment:
-      # Lido pelo NAVEGADOR, que roda no host: precisa ser localhost, não "api".
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
-      NEXT_TELEMETRY_DISABLED: "1"
-      WATCHPACK_POLLING: "true"
+      API_PROXY_TARGET: http://api:8000
     ports:
       - "${WEB_PORT:-3000}:3000"
-    # Montagens por diretório preservam o node_modules da imagem.
+    # Montagens por caminho preservam o node_modules da imagem.
     volumes:
-      - ./web/app:/app/app
-      - ./web/components:/app/components
-      - ./web/lib:/app/lib
+      - ./web/src:/app/src
       - ./web/public:/app/public
-      - ./web/next.config.ts:/app/next.config.ts
+      - ./web/index.html:/app/index.html
+      - ./web/vite.config.ts:/app/vite.config.ts
       - ./web/tsconfig.json:/app/tsconfig.json
-      - ./web/postcss.config.mjs:/app/postcss.config.mjs
+      - ./web/tsconfig.app.json:/app/tsconfig.app.json
+      - ./web/tsconfig.node.json:/app/tsconfig.node.json
     depends_on:
       api:
         condition: service_started

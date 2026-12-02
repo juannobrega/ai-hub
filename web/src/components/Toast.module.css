@@ -1,0 +1,59 @@
+.viewport {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 380px;
+  max-width: calc(100vw - 2 * var(--space-5));
+  pointer-events: none;
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--block-border);
+  border-left-width: 3px;
+  border-radius: var(--radius-well);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  font-size: var(--text-ui);
+  line-height: 1.45;
+  pointer-events: auto;
+  animation: slide 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.success {
+  border-left-color: var(--ok);
+}
+.error {
+  border-left-color: var(--error);
+}
+.info {
+  border-left-color: var(--info);
+}
+.message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.close {
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-faint);
+  cursor: pointer;
+  line-height: 1;
+}
+.close:hover {
+  color: var(--fg);
+}
+@keyframes slide {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

@@ -1,15 +1,23 @@
 # Design system
 
-> **Decisor:** Claude Opus 5 · **Data:** 2026-12-01
-> **Base da decisão:** o dono do produto transferiu a decisão de frontend, design
-> incluído ([ADR-0014](../05-decisoes/adr.md#adr-0014)). Toda escolha abaixo decorre de
-> **um** fator dominante: este é um **portal de operação lido por horas**, cheio de
-> tabela, status e número — não uma vitrine. Densidade, legibilidade em tamanho pequeno
-> e cor com significado vencem estética expressiva em cada decisão de desempate.
+> **Substituído em 2026-12-02 pela [ADR-0027](../05-decisoes/adr.md#adr-0027).**
+>
+> O dono do produto decidiu que o frontend segue o padrão visual do Lognix, o
+> outro produto dele. A fonte de verdade do design passou a ser
+> [`web/src/styles/tokens.css`](../../../web/src/styles/tokens.css), e não este
+> documento — token em código não diverge do que está na tela.
+>
+> **O que mudou:** Geist no lugar de Inter; acento azul `#2060e6` no lugar de
+> índigo; CSS Modules no lugar de Tailwind; shell em duas colunas, sem barra
+> superior; barra de sinal com gradiente da marca no item ativo.
+>
+> **O que continua valendo** (e está implementado): cor é informação — status e
+> ação primária, nada mais; status nunca comunicado só por cor; profundidade por
+> camadas, não por sombra; densidade de sala de controle; ausência de dado é
+> "—", nunca zero.
 
-Implementação: Tailwind CSS consumindo estes tokens via `theme.extend`;
-primitivos de comportamento do Radix (shadcn/ui).
-**Nenhum componente usa cor literal — só token.**
+O restante deste documento descreve os princípios, que seguem válidos. Os
+valores concretos de cor, espaço e tipografia estão no `tokens.css`.
 
 ---
 

@@ -34,13 +34,13 @@ qualquer engenheiro com um argumento melhor).
 | [0010](#adr-0010) | ~~Frontend postergado~~ | — | **substituída pela 0013** |
 | [0011](#adr-0011) | Provedores são recurso global do workspace | Juan Pablo | aceita |
 | [0012](#adr-0012) | Criação de agente: modelo obrigatório + fallback opcional | Juan Pablo + Claude Opus 5 | aceita |
-| [0013](#adr-0013) | Stack de frontend: Next.js + TS + Tailwind + shadcn/ui | Claude Opus 5 | aceita |
-| [0014](#adr-0014) | Design system próprio sobre Radix, com camada de tokens | Claude Opus 5 | aceita |
+| [0013](#adr-0013) | ~~Stack de frontend: Next.js + TS + Tailwind + shadcn/ui~~ | Claude Opus 5 | **substituída pela 0027** |
+| [0014](#adr-0014) | ~~Design system próprio sobre Radix, com camada de tokens~~ | Claude Opus 5 | **substituída pela 0027** |
 | [0015](#adr-0015) | Jobs com Arq e scheduler próprio (sem APScheduler) | Claude Opus 5 | aceita |
 | [0016](#adr-0016) | `uv` para Python, `pnpm` para o frontend | Claude Opus 5 | aceita |
 | [0017](#adr-0017) | Workspace único no MVP, com `workspace_id` modelado | Claude Opus 5 | aceita |
 | [0018](#adr-0018) | UUIDv7 gerado na aplicação | Claude Opus 5 | aceita |
-| [0019](#adr-0019) | React Flow, CodeMirror 6 e Recharts | Claude Opus 5 | aceita |
+| [0019](#adr-0019) | ~~React Flow, CodeMirror 6 e Recharts~~ | Claude Opus 5 | **substituída pela 0027** |
 | [0020](#adr-0020) | pt-BR único na v1, com estrutura de i18n | Claude Opus 5 | aceita |
 | [0021](#adr-0021) | Embeddings com BGE-M3 local como padrão | Claude Opus 5 | aceita |
 | [0022](#adr-0022) | Deploy via Coolify; o compose é o contrato | Juan Pablo | aceita |
@@ -48,6 +48,7 @@ qualquer engenheiro com um argumento melhor).
 | [0024](#adr-0024) | Workspace de demonstração semeado | Claude Opus 5 | aceita |
 | [0025](#adr-0025) | Segredo digitado na UI, cifrado no banco (emenda à 0007) | Juan Pablo | aceita |
 | [0026](#adr-0026) | Cadeia de fallback ordenada entre modelos e provedores | Juan Pablo | aceita |
+| [0027](#adr-0027) | Frontend no padrão do Lognix: Vite, CSS Modules, Radix | Juan Pablo | aceita |
 
 ---
 
@@ -383,6 +384,12 @@ e configuração mal pensada. O editor de tela única existe depois, para quem j
 <a id="adr-0013"></a>
 ## ADR-0013 — Stack de frontend: Next.js + TypeScript + Tailwind + shadcn/ui
 
+
+> **Substituída pela [ADR-0027](#adr-0027)** em 2026-12-02: o frontend passou
+> a seguir o padrão do Lognix (Vite, CSS Modules, Radix), por decisão de produto —
+> dois produtos do mesmo dono com linguagens visuais diferentes custam mais que
+> qualquer vantagem de framework.
+
 **Status:** aceita · **Decisor:** Claude Opus 5 · **Data:** 2026-12-01
 **Base da decisão:** transferência explícita da decisão pelo dono do produto —
 *"o front desisti de fazer no design, então tá na sua mão também"*. Entre os candidatos
@@ -426,6 +433,12 @@ design system (ADR-0014) é modificável sem fork de dependência.
 
 <a id="adr-0014"></a>
 ## ADR-0014 — Design system próprio sobre Radix, com camada de tokens
+
+
+> **Substituída pela [ADR-0027](#adr-0027)** em 2026-12-02: o frontend passou
+> a seguir o padrão do Lognix (Vite, CSS Modules, Radix), por decisão de produto —
+> dois produtos do mesmo dono com linguagens visuais diferentes custam mais que
+> qualquer vantagem de framework.
 
 **Status:** aceita · **Decisor:** Claude Opus 5 · **Data:** 2026-12-01
 **Base da decisão:** a decisão de design visual foi transferida para mim junto com a de
@@ -578,6 +591,12 @@ complica a construção de traces).
 
 <a id="adr-0019"></a>
 ## ADR-0019 — React Flow, CodeMirror 6 e Recharts
+
+
+> **Substituída pela [ADR-0027](#adr-0027)** em 2026-12-02: o frontend passou
+> a seguir o padrão do Lognix (Vite, CSS Modules, Radix), por decisão de produto —
+> dois produtos do mesmo dono com linguagens visuais diferentes custam mais que
+> qualquer vantagem de framework.
 
 **Status:** aceita · **Decisor:** Claude Opus 5 · **Data:** 2026-12-01
 **Base da decisão:** três telas do escopo não são construíveis com componentes
@@ -892,3 +911,72 @@ semana.
 e marcar os passos que seriam pulados (credencial que não resolve) — senão
 promete uma rede de segurança que a execução não tem. O preview usa o mesmo
 código da execução, para que as duas não divirjam.
+
+---
+
+<a id="adr-0027"></a>
+## ADR-0027 — Frontend segue o padrão do Lognix: Vite, CSS Modules e Radix
+
+**Status:** aceita · **Decisor:** Juan Pablo (produto) · **Data:** 2026-12-02
+**Base da decisão:** instrução direta — *"gostaria que nosso front seguisse
+esse padrão desse aqui /Users/juanpablo/Documents/Github/lognix/frontend"*, e
+depois *"se der copia exatamente essa aparência"*.
+
+**Substitui as [ADR-0013](#adr-0013), [ADR-0014](#adr-0014) e
+[ADR-0019](#adr-0019)**, que eram minhas e escolhiam Next.js, Tailwind e
+shadcn/ui. A razão de produto é mais forte que o meu critério técnico: o dono
+mantém dois produtos, e duas linguagens visuais diferentes custam mais do que
+qualquer vantagem de framework.
+
+**Decisão.**
+
+| Camada | Antes (minha escolha) | Agora |
+|---|---|---|
+| Framework | Next.js 15 (App Router) | **Vite 6 + React 19 + React Router 7** |
+| Estilo | Tailwind + tokens | **CSS Modules co-localizados + `styles/tokens.css`** |
+| Componentes | shadcn/ui | **Primitivos Radix embrulhados em `src/ui/`** |
+| Tipografia | Inter + JetBrains Mono | **Geist + Geist Mono** |
+| Ícones | Lucide | **SVG inline em `layout/icons.tsx`** |
+| Testes | Vitest + Playwright | **Vitest co-localizado** (`*.test.ts` ao lado do código) |
+
+**Estrutura de pastas**, copiada do padrão:
+
+```
+src/
+├── styles/      tokens.css + global.css
+├── api/         client.ts + types.ts
+├── ui/          primitivos Radix: Select, Menu, Switch, Tooltip, Dialog, Combobox
+├── components/  compartilhados do app: Button, Field, StatusBadge, Toast, format
+├── layout/      AppLayout, NavGroup, navigation, useTheme, icons
+├── providers/   a feature, com seus próprios componentes e CSS
+├── auth/        LoginPage
+└── pages/       uma por rota
+```
+
+**Decisões de aparência adotadas, e por que cada uma existe:**
+
+1. **Sem barra superior.** O shell é um grid de duas colunas: lateral fixa de
+   228px e conteúdo. Marca no topo da lateral, usuário e tema no rodapé dela.
+   Devolve a altura inteira da tela ao conteúdo, que é o que escasseia numa
+   tabela densa.
+2. **Barra de sinal no item ativo** — barra vertical com o gradiente da marca,
+   em vez de fundo chapado. Lê como posição, não como seleção.
+3. **Profundidade por camadas, não por sombra:** canvas → painel → bloco →
+   poço → controle. No tema escuro sombra some; borda não.
+4. **Densidade de sala de controle:** texto de 13px, controles de 32px, linha
+   de 40px.
+5. **O fundo puxa para o azul, nunca cinza neutro.**
+
+**Consequências.**
+
+- Perdemos Server Components e o roteamento do Next. Não custa nada aqui: o
+  Hub é uma aplicação atrás de login, sem página pública nem SEO.
+- Ganhamos um build mais simples e um servidor de produção menor — nginx
+  servindo estáticos, com `/api` encaminhado. O navegador chama **sempre**
+  caminho relativo, então **não há CORS**: em desenvolvimento quem encaminha é
+  o proxy do Vite; em produção, o nginx (e, acima dele, o Coolify).
+- CSS Modules em vez de utilitários significa mais arquivos, e cada componente
+  carrega o seu. Em troca, o CSS fica legível e ninguém precisa decorar
+  abreviação.
+- A regra que sobrevive de todas as ADRs anteriores: **a API é a única
+  fronteira; nenhuma regra de domínio vive no frontend.**

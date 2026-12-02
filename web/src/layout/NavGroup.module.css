@@ -1,0 +1,111 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.sectionLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-3) var(--space-3) var(--space-2);
+  border: 0;
+  background: none;
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.sectionLabel:hover {
+  color: var(--fg-dim);
+}
+.caret {
+  flex-shrink: 0;
+  transition: transform 140ms ease-out;
+}
+.caretClosed {
+  transform: rotate(-90deg);
+}
+/* Grupo fechado com a página ativa lá dentro: sem esta pista, recolher um
+   grupo faz a pessoa perder de vista onde está. */
+.insideDot {
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--brand-gradient);
+}
+
+/* Barra de sinal: o item ativo ganha uma barra vertical com o gradiente da
+   marca, que é o motivo das barras do símbolo. O fundo fica só levemente
+   aceso. */
+.link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px var(--space-3) 7px 11px;
+  border-radius: var(--radius-control);
+  color: var(--fg-dim);
+  font-size: var(--text-ui);
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    background 110ms,
+    color 110ms;
+}
+.link:hover {
+  background: var(--hover);
+  color: var(--fg);
+  text-decoration: none;
+}
+.link::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: var(--signal-w);
+  height: 17px;
+  border-radius: 0 var(--signal-w) var(--signal-w) 0;
+  background: var(--brand-gradient);
+  transform: translateY(-50%) scaleY(0);
+  transition: transform 140ms ease-out;
+}
+.active {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+.active::before {
+  transform: translateY(-50%) scaleY(1);
+}
+.tile {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--fg-faint);
+  transition: color 110ms;
+}
+.link:hover .tile {
+  color: var(--fg-dim);
+}
+.active .tile {
+  color: var(--accent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .link::before,
+  .caret {
+    transition: none;
+  }
+}
+
+@media (max-width: 1024px) {
+  .section {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .sectionLabel {
+    display: none;
+  }
+}

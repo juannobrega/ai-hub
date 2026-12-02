@@ -1,0 +1,116 @@
+.panel {
+  padding: var(--space-5);
+  border: 1px solid var(--block-border);
+  border-radius: var(--radius-well);
+  background: var(--panel);
+}
+.head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+}
+.heading {
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+.sub {
+  margin-top: 2px;
+  color: var(--fg-faint);
+  font-size: var(--text-sm);
+}
+.count {
+  flex-shrink: 0;
+  color: var(--fg-faint);
+  font-size: var(--text-sm);
+}
+.flow {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+  margin: 0;
+  list-style: none;
+}
+.node {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-control);
+  background: var(--well-bg);
+  white-space: nowrap;
+}
+.first {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+}
+/* Passo que a execução pularia. Riscado e sem cor: a diferença precisa ser
+   óbvia de relance, senão a tela promete uma rede que não existe. */
+.blocked {
+  border-style: dashed;
+  background: none;
+  color: var(--fg-faint);
+}
+.blocked .ref {
+  text-decoration: line-through;
+}
+.rank {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  background: var(--control-bg);
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+  font-weight: 700;
+}
+.rankFirst {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.ref {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.owner {
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+}
+.arrow {
+  align-self: center;
+  flex-shrink: 0;
+  color: var(--fg-faint);
+}
+.warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.empty {
+  padding: var(--space-5);
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-control);
+  color: var(--fg-faint);
+  font-size: var(--text-sm);
+  text-align: center;
+  line-height: 1.5;
+}
