@@ -7,7 +7,8 @@
 
 | Documento | Conteúdo |
 |---|---|
-| [setup-local.md](setup-local.md) | Subir o `docker-compose.yml`, portas, decisões embutidas e o resultado da validação de 2026-12-01 |
+| [setup-local.md](setup-local.md) | Subir o ambiente, portas, decisões embutidas no compose e o resultado das validações executadas |
+| [convencoes.md](convencoes.md) | Estrutura de camadas, tipagem, erros, tokens de cor, regras de fronteira |
 
 ## O que ainda falta
 
@@ -16,9 +17,7 @@ Documentação **do código que existe**, não do código planejado:
 | Documento previsto | Conteúdo | Chega em |
 |---|---|---|
 | `seed-demo.md` | O workspace de demonstração ([ADR-0024](../planning/05-decisoes/adr.md#adr-0024)) | F2 |
-| `convencoes.md` | Estilo de código, tipagem, estrutura de módulos, nomenclatura | F0 |
-| `migracoes.md` | Fluxo Alembic: criar, revisar, aplicar, reverter | F0 |
-| `testes.md` | Estratégia de testes, testcontainers, testes de contrato de provedor | F0 |
+| `testes.md` | Testes de integração com testcontainers e contrato de provedor | F1 |
 | `api-reference.md` | Gerado a partir do OpenAPI (não escrito à mão) | F1 |
 | `runbooks/` | Operação: reindexar KB, provedor degradado, fila travada, restaurar backup | F5+ |
 | `observabilidade.md` | Dashboards, alertas, SLOs | F6 |

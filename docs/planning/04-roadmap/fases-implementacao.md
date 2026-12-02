@@ -17,7 +17,7 @@ funcionalidade multiagente.
 
 ---
 
-## F0 — Fundação
+## F0 — Fundação ✅ **concluída (2026-12-02)**
 
 **Objetivo:** esqueleto rodando com `docker compose up` e um endpoint de verdade.
 **Duração estimada:** ~1 semana.
@@ -28,23 +28,42 @@ Entregáveis:
   validado em 2026-12-01 (ver [setup-local](../../software/setup-local.md)). Sem object
   storage por decisão ([ADR-0023](../05-decisoes/adr.md#adr-0023)).
 - ✅ `.env.example` e `.gitignore`.
-- `uv` workspace + `pnpm` workspace ([ADR-0016](../05-decisoes/adr.md#adr-0016)).
-- `ObjectStore` com adapter `local`; adapter `s3` testado com Garage efêmero no CI.
+- ✅ `uv` com `pyproject.toml` ([ADR-0016](../05-decisoes/adr.md#adr-0016)).
+- ✅ FastAPI com `Settings`, `/healthz`, `/readyz`, OpenAPI em `/v1/docs`.
+- ✅ SQLAlchemy async + Alembic, migração `0001` (workspaces, users, teams,
+  memberships, credentials, api_keys, audit_log) — aplica, reverte e **sem
+  divergência no `--autogenerate`**.
+- ✅ Auth: login local por e-mail/senha (Argon2id) + chaves de API; sessão em
+  cookie httpOnly assinado.
+- ✅ Erros em Problem Details (RFC 9457) com `type` estável.
+- ✅ Times como primeira entidade de catálogo, com auditoria em toda mutação —
+  é o molde que agentes, bases, ferramentas, workflows e rotinas repetem.
+- ✅ Worker Arq (job verificado ponta a ponta) e scheduler singleton com
+  `pg_advisory_lock` (liderança verificada).
+- ✅ Frontend: shell Backstage-like, tokens do design system, login, home com
+  saúde das dependências, catálogo com placeholders por fase, tela de times
+  funcional.
+- ✅ `Makefile` com os comandos do dia a dia; tudo roda em Docker.
+- ⏳ `ObjectStore` com adapters `local`/`s3` — chega em F2, com a ingestão.
+- ⏳ CI (GitHub Actions / pipeline) — a definir junto com a hospedagem.
 - FastAPI com `Settings` (pydantic-settings), `/healthz`, `/readyz`, OpenAPI.
 - SQLAlchemy async + Alembic com a primeira migração (workspaces, users, teams,
   memberships, credentials).
 - Worker Arq com job de exemplo; **scheduler próprio** singleton com `pg_advisory_lock` ([ADR-0015](../05-decisoes/adr.md#adr-0015)).
-- Auth: **API keys + login local** (e-mail/senha). OIDC entra em F1, quando o provedor
-  de identidade for definido ([D-04](../05-decisoes/decisoes-pendentes.md#d-04)) —
-  a tabela `users` já suporta a troca sem migração.
-- Workspace `default` no seed; `workspace_id` em toda entidade
+- ✅ Workspace `default` no seed; `workspace_id` em toda entidade
   ([ADR-0017](../05-decisoes/adr.md#adr-0017)).
+- ⏳ OIDC entra em F1, quando o provedor de identidade for definido
+  ([D-04](../05-decisoes/decisoes-pendentes.md#d-04)) — `users.password_hash` é
+  nulável, então a troca não exige migração.
 - CI: `ruff`, `mypy`, `pytest` com Postgres/Weaviate efêmeros (testcontainers).
 - Shell do frontend (navegação, tema, cliente de API gerado do OpenAPI).
 
-Aceite: `docker compose up` sobe tudo em ambiente limpo; login funciona;
-`GET /v1/teams` responde autenticado; CI verde.
-*(A primeira cláusula já está cumprida e verificada.)*
+Aceite: **cumprido e verificado em execução** — ver
+[setup-local § validação](../../software/setup-local.md). `docker compose up`
+sobe tudo em ambiente limpo, login funciona, `GET /v1/teams` responde
+autenticado, 18 verificações de API passam, job roda no worker, scheduler
+assume liderança. Pendente: CI, que depende da hospedagem
+([D-03](../05-decisoes/decisoes-pendentes.md#d-03)).
 
 ---
 

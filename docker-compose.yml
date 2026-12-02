@@ -1,8 +1,7 @@
-# AI Hub — infraestrutura de desenvolvimento
+# AI Hub — ambiente completo em Docker
 #
-# Sobe as três dependências de estado do Hub. Os serviços da aplicação
-# (api, worker, scheduler, web) entram aqui na fase F0, quando o código existir
-# — ver docs/planning/04-roadmap/fases-implementacao.md
+# Infra (postgres, weaviate, redis) + aplicação (api, worker, scheduler, web).
+# Em desenvolvimento o código é montado por volume e recarrega a quente.
 #
 #   cp .env.example .env && docker compose up -d
 #
@@ -106,10 +105,150 @@ services:
       retries: 10
     networks: [ai-hub]
 
+  # ─── Migrações ─────────────────────────────────────────────────────────────
+  # Roda até o fim e sai. A api só começa depois que isto conclui com sucesso,
+  # o que evita o clássico "tabela não existe" na primeira subida.
+  migrate:
+    # Reutiliza a imagem construída pelo serviço `api` — um único `build:`
+    # para a mesma tag, senão os builds paralelos disputam o nome.
+    image: ai-hub-api:dev
+    pull_policy: never
+    container_name: ai-hub-migrate
+    restart: "no"
+    env_file: .env
+    environment: &backend_env
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      WEAVIATE_HOST: weaviate
+      WEAVIATE_HTTP_PORT: "8080"
+      WEAVIATE_GRPC_PORT: "50051"
+      STORAGE_LOCAL_PATH: /var/lib/ai-hub/objects
+      PYTHONPATH: /app/src
+    command: ["alembic", "upgrade", "head"]
+    volumes:
+      - ./apps/api/src:/app/src
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [ai-hub]
+
+  # ─── API ───────────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ./apps/api
+      target: dev
+    image: ai-hub-api:dev
+    container_name: ai-hub-api
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *backend_env
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:3000}
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - ./apps/api/src:/app/src
+      - ./apps/api/tests:/app/tests
+      - objects-data:/var/lib/ai-hub/objects
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks: [ai-hub]
+
+  # ─── Worker ────────────────────────────────────────────────────────────────
+  # Uma réplica por fila: uma reindexação grande não atrasa a rotina das 7h.
+  worker:
+    # Reutiliza a imagem construída pelo serviço `api` — um único `build:`
+    # para a mesma tag, senão os builds paralelos disputam o nome.
+    image: ai-hub-api:dev
+    pull_policy: never
+    container_name: ai-hub-worker
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *backend_env
+      WORKER_QUEUE: routines
+    command: ["arq", "ai_hub.worker.main.WorkerSettings"]
+    volumes:
+      - ./apps/api/src:/app/src
+      - objects-data:/var/lib/ai-hub/objects
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [ai-hub]
+
+  # ─── Scheduler ─────────────────────────────────────────────────────────────
+  # Singleton por pg_advisory_lock (ADR-0015). NÃO escalar além de 1 réplica
+  # sem necessidade: réplicas extras ficam em espera, não dividem trabalho.
+  scheduler:
+    # Reutiliza a imagem construída pelo serviço `api` — um único `build:`
+    # para a mesma tag, senão os builds paralelos disputam o nome.
+    image: ai-hub-api:dev
+    pull_policy: never
+    container_name: ai-hub-scheduler
+    restart: unless-stopped
+    env_file: .env
+    environment: *backend_env
+    command: ["python", "-m", "ai_hub.scheduler.main"]
+    volumes:
+      - ./apps/api/src:/app/src
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [ai-hub]
+
+  # ─── Frontend ──────────────────────────────────────────────────────────────
+  web:
+    build:
+      context: ./web
+      target: dev
+    image: ai-hub-web:dev
+    container_name: ai-hub-web
+    restart: unless-stopped
+    environment:
+      # Lido pelo NAVEGADOR, que roda no host: precisa ser localhost, não "api".
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+      NEXT_TELEMETRY_DISABLED: "1"
+      WATCHPACK_POLLING: "true"
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    # Montagens por diretório preservam o node_modules da imagem.
+    volumes:
+      - ./web/app:/app/app
+      - ./web/components:/app/components
+      - ./web/lib:/app/lib
+      - ./web/public:/app/public
+      - ./web/next.config.ts:/app/next.config.ts
+      - ./web/tsconfig.json:/app/tsconfig.json
+      - ./web/postcss.config.mjs:/app/postcss.config.mjs
+    depends_on:
+      api:
+        condition: service_started
+    networks: [ai-hub]
+
 volumes:
   postgres-data:
   weaviate-data:
   redis-data:
+  objects-data:
 
 networks:
   ai-hub:
