@@ -1,0 +1,116 @@
+# AI Hub — infraestrutura de desenvolvimento
+#
+# Sobe as três dependências de estado do Hub. Os serviços da aplicação
+# (api, worker, scheduler, web) entram aqui na fase F0, quando o código existir
+# — ver docs/planning/04-roadmap/fases-implementacao.md
+#
+#   cp .env.example .env && docker compose up -d
+#
+# Imagens com versão verificada em 2026-12-01.
+# Decisões relacionadas: ADR-0002 (Postgres + Weaviate), ADR-0022 (Coolify),
+# ADR-0023 (object storage) — docs/planning/05-decisoes/adr.md
+
+name: ai-hub
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: ai-hub-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ai_hub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ai_hub}
+    command:
+      - postgres
+      - -c
+      - max_connections=200
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=16MB
+      # Toda query acima de 500ms vai para o log: é como vamos achar
+      # o índice faltando em runs/spans antes de virar problema.
+      - -c
+      - log_min_duration_statement=500ms
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ai_hub} -d ${POSTGRES_DB:-ai_hub}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks: [ai-hub]
+
+  weaviate:
+    image: semitechnologies/weaviate:${WEAVIATE_VERSION:-1.40.8}
+    container_name: ai-hub-weaviate
+    restart: unless-stopped
+    command:
+      - --host=0.0.0.0
+      - --port=8080
+      - --scheme=http
+    environment:
+      PERSISTENCE_DATA_PATH: /var/lib/weaviate
+      # Vetores são sempre fornecidos pela aplicação (ADR-0003): a escolha do
+      # modelo de embedding fica explícita e auditável, nunca implícita no banco.
+      DEFAULT_VECTORIZER_MODULE: none
+      ENABLE_MODULES: ""
+      QUERY_DEFAULTS_LIMIT: "25"
+      CLUSTER_HOSTNAME: node1
+      DISABLE_TELEMETRY: "true"
+      LIMIT_RESOURCES: "true"
+      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "false"
+      AUTHENTICATION_APIKEY_ENABLED: "true"
+      AUTHENTICATION_APIKEY_ALLOWED_KEYS: ${WEAVIATE_API_KEY:?defina WEAVIATE_API_KEY no .env}
+      AUTHENTICATION_APIKEY_USERS: ai-hub@local
+      AUTHORIZATION_ADMINLIST_ENABLED: "true"
+      AUTHORIZATION_ADMINLIST_USERS: ai-hub@local
+    ports:
+      - "${WEAVIATE_PORT:-8088}:8080"
+      # gRPC: usado pelo cliente Python v4 para batch e busca.
+      - "${WEAVIATE_GRPC_PORT:-50051}:50051"
+    volumes:
+      - weaviate-data:/var/lib/weaviate
+    networks: [ai-hub]
+
+  redis:
+    image: redis:7-alpine
+    container_name: ai-hub-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?defina REDIS_PASSWORD no .env}
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      # Fila de jobs não pode perder mensagem por pressão de memória:
+      # preferimos falhar a escrita a descartar um run silenciosamente.
+      - --maxmemory-policy
+      - noeviction
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [ai-hub]
+
+volumes:
+  postgres-data:
+  weaviate-data:
+  redis-data:
+
+networks:
+  ai-hub:
+    driver: bridge
