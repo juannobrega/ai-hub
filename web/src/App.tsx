@@ -4,8 +4,11 @@ import { Navigate, Route, BrowserRouter as Router, Routes } from 'react-router-d
 import { ApiError } from './api/client'
 import { LoginPage } from './auth/LoginPage'
 import { ToastProvider } from './components/Toast'
-import { AgentIcon, KnowledgeIcon, RoutineIcon, RunIcon, ToolIcon, WorkflowIcon } from './layout/icons'
+import { KnowledgeIcon, RoutineIcon, RunIcon, ToolIcon, WorkflowIcon } from './layout/icons'
 import { AppLayout } from './layout/AppLayout'
+import { AgentChatPage } from './pages/AgentChatPage'
+import { AgentsPage } from './pages/AgentsPage'
+import { CreateAgentPage } from './pages/CreateAgentPage'
 import { CredentialsPage } from './pages/CredentialsPage'
 import { HomePage } from './pages/HomePage'
 import { PhasePage } from './pages/PhasePage'
@@ -32,19 +35,11 @@ export function App() {
           <Router>
             <Routes>
               <Route path="/entrar" element={<LoginPage />} />
+              <Route path="/a/:urlPath" element={<AgentChatPage />} />
               <Route element={<AppLayout />}>
                 <Route index element={<HomePage />} />
-                <Route
-                  path="/agentes"
-                  element={
-                    <PhasePage
-                      title="Agentes"
-                      icon={<AgentIcon width={28} height={28} />}
-                      phase="F1"
-                      concept="Um agente é uma configuração executável: caminho de URL próprio, prompt, modelo primário com cadeia de fallback, ferramentas e bases compartilhadas do Hub, e memória própria. Cada alteração cria uma versão imutável, e publicar é um ato explícito."
-                    />
-                  }
-                />
+                <Route path="/agentes" element={<AgentsPage />} />
+                <Route path="/agentes/novo" element={<CreateAgentPage />} />
                 <Route
                   path="/bases"
                   element={

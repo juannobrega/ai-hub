@@ -1087,3 +1087,91 @@ funcionar junto, e nenhuma das três coisas ficaria confiável.
 
 Quando as entidades existirem, as etapas passam a enxergá-las sem mudança de
 desenho.
+
+---
+
+## ADR-0031 — Resposta do agente renderizada como Markdown, sem HTML bruto
+
+**Status:** aceita · **Decisor:** Claude Opus · **Data:** 2026-12-02
+**Base da decisão:** observação do comportamento real do agente publicado. Na
+verificação do chat, a resposta do `planejador-de-viagens-corporativas` veio
+com título (`#`), citação (`>`), **negrito**, lista e uma tabela de custos de
+seis linhas. Renderizada como texto puro com `white-space: pre-wrap`, essa
+tabela aparece como uma parede de pipes — a estrutura que o modelo produziu se
+perde exatamente onde ela mais ajuda a ler.
+
+**Decisão.** O chat renderiza a resposta do agente com `react-markdown` +
+`remark-gfm` (tabelas, listas de tarefa, strikethrough). A mensagem do usuário
+continua texto puro: o que a pessoa digitou deve aparecer como digitado, e não
+reinterpretado.
+
+**Por que não HTML bruto.** `react-markdown` não interpreta HTML embutido, e
+essa é a propriedade que importa aqui: o texto vem de um modelo, e um modelo
+pode ser induzido por conteúdo de terceiros — uma página que ele leu, um
+documento de uma base futura — a escrever `<img onerror=…>`. Markdown dá
+estrutura sem abrir essa porta. Nenhum `rehype-raw`, nenhum
+`dangerouslySetInnerHTML`.
+
+**Por que biblioteca e não parser próprio.** Tabela GFM com alinhamento,
+lista aninhada e código cercado dão um parser de algumas centenas de linhas,
+com um conjunto de casos de borda que já está resolvido e testado fora daqui.
+Não é o lugar de gastar originalidade.
+
+**Custo assumido.** Duas dependências novas no frontend
+(`react-markdown`, `remark-gfm`), ~60 kB gzip. O componente é `memo`, porque
+durante o streaming ele recebe um texto ligeiramente maior a cada token e
+reparsear a árvore inteira por delta travaria respostas longas.
+
+**Links do modelo** abrem em aba nova com `rel="noopener noreferrer nofollow"`:
+o destino é escolhido pelo modelo, não pelo Hub.
+
+---
+
+## ADR-0032 — O chat ocupa a tela inteira, fora do layout do Hub
+
+**Status:** aceita · **Decisor:** Claude Opus · **Data:** 2026-12-02
+**Base da decisão:** ADR-0029 define `/a/{nome}` como *"o endereço que se
+compartilha com quem só quer usar o agente"*. Quem recebe esse link não vai
+operar o Hub — vai conversar. Um sidebar de catálogo e um cabeçalho de seção
+acima da conversa roubariam largura e altura do histórico sem servir a essa
+pessoa.
+
+**Decisão.** `/a/:urlPath` é rota irmã de `/entrar`, não filha de `AppLayout`.
+A página tem a própria barra lateral — a lista de conversas, como num chat
+dedicado — e um cabeçalho com nome, descrição e modelo do agente.
+
+**Ainda exige sessão.** O agente pertence a um workspace e o histórico é do
+usuário; o endpoint já valida isso. Sem sessão, a página manda para o login —
+o mesmo `session.onLost` que o `AppLayout` usa.
+
+**Volta para o Hub.** Como não há sidebar, o símbolo da marca no canto do
+cabeçalho leva ao catálogo. Sem ele, quem entra pelo link direto fica sem
+saída visível.
+
+---
+
+## ADR-0033 — Ferramentas correlacionadas pelo id da chamada, não pelo nome
+
+**Status:** aceita · **Decisor:** Claude Opus · **Data:** 2026-12-02
+**Base da decisão:** o segundo turno da verificação do chat emitiu **cinco
+`tool_started` de `calcular` antes de qualquer `tool_finished`** — o modelo
+pediu `12 - 2`, `1200 + 320 + 80`, `600 * 2`, a subtração e a média, todos em
+paralelo na mesma iteração.
+
+**Decisão.** A interface casa `tool_started` com `tool_finished` pelo campo
+`id` da chamada, que o runtime já emite (`toolu_…` da Anthropic). Casar por
+nome colapsaria as cinco chamadas de `calcular` em uma, e o resultado de uma
+apareceria como resultado de outra.
+
+**O que isso evita de concreto:** a tela mostrando `calcular → 10` onde o
+agente obteve `1600`. Um número errado atribuído a uma conta certa é pior que
+nenhum número, porque parece verificado.
+
+**Padrão do payload de evento.** Na mesma passagem, as leituras de campo do
+SSE deixaram de usar `as` sobre o objeto inteiro e passaram por
+`texto`/`numero`/`booleano`/`objeto`/`lista` em `api/sse.ts`, que conferem o
+tipo. O motivo apareceu no mesmo teste: `cost_usd` chega como **string**
+(`"0.011416"`), porque é `Decimal` no backend e `model_dump(mode="json")` o
+serializa assim. `Number(d.cost_usd)` funcionava por acidente; a leitura
+tipada funciona por desenho, e um `NaN` vira `null` em vez de atravessar a
+tela.

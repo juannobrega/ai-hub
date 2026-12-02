@@ -141,3 +141,134 @@ export interface Page<T> {
   next_cursor: string | null
   total: number | null
 }
+
+// ─── Agentes ────────────────────────────────────────────────────────────────
+
+export interface Agent {
+  id: string
+  slug: string
+  /** Caminho público em /a/{url_path}. Contrato: não muda depois de publicado. */
+  url_path: string
+  name: string
+  description: string
+  owner_team_id: string | null
+  owner_team_slug: string | null
+  lifecycle: 'draft' | 'published' | 'deprecated'
+  tags: string[]
+  visibility: string
+  current_version: number | null
+  draft_version: number | null
+  model_ref: string | null
+  tool_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface PublicAgent {
+  slug: string
+  url_path: string
+  name: string
+  description: string
+  lifecycle: string
+  tools: string[]
+  model_ref: string | null
+}
+
+// ─── Pipeline de criação ────────────────────────────────────────────────────
+
+export type PipelineStatus =
+  | 'queued'
+  | 'running'
+  | 'awaiting_input'
+  | 'succeeded'
+  | 'failed'
+  | 'cancelled'
+
+export type StepStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'skipped'
+  | 'awaiting_input'
+
+export interface PipelineStep {
+  name: string
+  position: number
+  status: StepStatus
+  attempts: number
+  artifact: Record<string, unknown> | null
+  error: Record<string, unknown> | null
+  tokens_in: number
+  tokens_out: number
+  cost_usd: number | null
+  model_ref: string | null
+  duration_ms: number | null
+}
+
+export interface OpenQuestion {
+  id: string
+  question: string
+  why: string
+  priority: 'critical' | 'important' | 'optional'
+  options: string[]
+}
+
+export interface Pipeline {
+  id: string
+  description: string
+  status: PipelineStatus
+  current_step: string | null
+  agent_id: string | null
+  agent_slug: string | null
+  url_path: string | null
+  open_questions: OpenQuestion[]
+  error: Record<string, unknown> | null
+  tokens_in: number
+  tokens_out: number
+  cost_usd: number | null
+  max_cost_usd: number
+  created_at: string
+  finished_at: string | null
+  steps: PipelineStep[]
+  blueprint?: Record<string, unknown> | null
+  specification?: Record<string, unknown> | null
+}
+
+// ─── Chat ───────────────────────────────────────────────────────────────────
+
+export interface MessageBlock {
+  type: string
+  /** Id da chamada de ferramenta — correlaciona `tool_started` e
+   *  `tool_finished` quando a mesma ferramenta roda mais de uma vez. */
+  id?: string
+  text?: string
+  name?: string
+  result?: string
+  status?: string
+  duration_ms?: number
+}
+
+export interface ChatMessage {
+  id: string
+  seq: number
+  role: 'user' | 'assistant'
+  content: MessageBlock[]
+  tokens_in: number | null
+  tokens_out: number | null
+  cost_usd: number | null
+  model_ref: string | null
+  used_fallback: boolean
+  created_at: string
+}
+
+export interface Conversation {
+  id: string
+  agent_id: string | null
+  title: string | null
+  channel: string
+  last_activity_at: string | null
+  created_at: string
+  message_count: number
+  messages?: ChatMessage[]
+}

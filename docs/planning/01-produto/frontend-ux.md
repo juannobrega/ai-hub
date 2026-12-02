@@ -269,6 +269,53 @@ concorrência, ações de sucesso/falha. Botões *Executar agora* e *Dry run*.
 - "Salvar como caso de avaliação" transforma a interação em caso de dataset — é assim
   que os datasets crescem na prática.
 
+## 5-A. O chat do agente (`/a/{nome}`) — construído
+
+O playground da §5 é a bancada de quem *opera* o agente. Esta tela é o produto
+para quem apenas o *usa*: o endereço que se compartilha ([ADR-0029][adr],
+[ADR-0032][adr]). Ocupa a tela inteira, sem o sidebar do Hub.
+
+```
+┌───────────────┬─────────────────────────────────────────────────────────────┐
+│ ▍▍▍ (voltar)  │  Planejador de Viagens Corporativas                        │
+│ [Nova conversa]  monta roteiros dentro do limite de diária…               │
+│                                              anthropic/claude-sonnet-5     │
+│ São Paulo →   ├─────────────────────────────────────────────────────────────┤
+│ Recife dia 12 │                        ┌───────────────────────────────────┐│
+│ 4 msg · há 2m │                        │ Mês 12 de 2026. Limite R$ 600/dia ││
+│               │                        └───────────────────────────────────┘│
+│ Quantos dias  │  ⚙ agora 0ms  ⚙ calcular 0ms  ⚙ calcular 0ms  ⚙ calcular   │
+│ faltam para…  │                                                             │
+│ 4 msg · há 1h │  # Relatório de Viagem Corporativa                          │
+│               │  ┌──────────────┬────────────┬──────────────┐               │
+│               │  │ Item         │ Valor      │ Status       │               │
+│               │  │ Passagem     │ R$1.200,00 │ estimativa   │               │
+│               │  └──────────────┴────────────┴──────────────┘               │
+│               │  US$0,0407 · 2.592 tokens                                   │
+│               ├─────────────────────────────────────────────────────────────┤
+│               │  [Escreva sua mensagem…                                 ] ↑ │
+│               │  Enter envia · Shift+Enter quebra linha · ferramentas: …    │
+└───────────────┴─────────────────────────────────────────────────────────────┘
+```
+
+- **Markdown renderizado** — título, tabela, lista, citação ([ADR-0031][adr]).
+  O agente escreve tabela de custos; a tela mostra tabela. A mensagem do
+  usuário continua texto puro, como foi digitada.
+- **Ferramentas como chips** acima da resposta, com duração, cor de erro
+  quando falham e o resultado no tooltip. Correlacionadas pelo `id` da
+  chamada, porque o modelo dispara várias em paralelo ([ADR-0033][adr]).
+- **Rodapé por mensagem** com custo, tokens e — quando houve — o aviso de
+  `fallback`, que é o sinal de provedor primário fora do ar.
+- **Turno ao vivo separado do histórico.** Só vira mensagem persistida quando
+  o run fecha; durante o streaming a resposta parcial não se disfarça de
+  salva. Ao terminar, a tela recarrega do servidor.
+- **Agente não publicado** não abre chat: o caminho aparece esmaecido no
+  catálogo, e a tela explica que o chat usa sempre a versão publicada.
+- **Título da conversa** sai da primeira mensagem, cortado em 80 caracteres —
+  lista sem título é indistinguível a partir da terceira conversa.
+
+[adr]: ../05-decisoes/adr.md
+
 ## 6. Execuções e trace
 
 Lista global com filtros (tipo, status, dono, agente, período, custo mínimo) e colunas

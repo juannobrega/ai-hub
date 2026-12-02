@@ -1,0 +1,91 @@
+.grid {
+  display: grid;
+  gap: var(--space-5);
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+.block {
+  padding: var(--space-4);
+  border: 1px solid var(--well-border);
+  border-radius: var(--radius-control);
+  background: var(--well-bg);
+}
+.title {
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.value {
+  margin-top: var(--space-2);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+.list {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.chip {
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--control-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+}
+.assumption {
+  padding: var(--space-3) 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.assumption + .assumption {
+  border-top: 1px solid var(--divider);
+}
+.assumptionName {
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  color: var(--fg-faint);
+}
+.confidence {
+  margin-left: var(--space-2);
+  padding: 1px 5px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-meta);
+  font-weight: 600;
+}
+.low {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.high {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.missing {
+  margin-top: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.prompt {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--well-border);
+  border-radius: var(--radius-control);
+  background: var(--well-bg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
