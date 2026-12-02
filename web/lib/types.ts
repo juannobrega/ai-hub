@@ -39,7 +39,7 @@ export interface Team {
   created_at: string;
 }
 
-export type ProviderKind = "anthropic" | "openrouter" | "openai_compatible";
+export type ProviderKind = "anthropic" | "openrouter" | "custom";
 
 export interface Credential {
   id: string;
@@ -52,7 +52,10 @@ export interface Credential {
   /** Se o valor pode ser lido agora — falso aponta variável ausente antes de
    *  alguém descobrir isso numa chamada de produção. */
   resolvable: boolean;
+  resolve_error: string | null;
   used_by_providers: number;
+  /** Prefixo e últimos caracteres. O valor nunca é devolvido pela API. */
+  hint: string | null;
 }
 
 export interface Provider {
@@ -66,6 +69,11 @@ export interface Provider {
   capabilities: Record<string, boolean>;
   config: Record<string, unknown>;
   enabled: boolean;
+  /** Ordem de tentativa entre provedores: menor tenta primeiro. */
+  priority: number;
+  credential_hint: string | null;
+  credential_backend: string | null;
+  chain_length: number;
   /** Nulo = nunca testado. Não é o mesmo que "ok". */
   health_status: "ok" | "degraded" | "down" | null;
   health_detail: string | null;
@@ -93,7 +101,32 @@ export interface Model {
   embedding_dim: number | null;
   enabled: boolean;
   is_default: boolean;
+  /** Posição na cadeia do provedor; nulo = fora da cadeia. */
+  fallback_order: number | null;
   deprecated_at: string | null;
+}
+
+export interface ChainStep {
+  position: number;
+  provider_slug: string;
+  provider_priority: number;
+  model_id: string;
+  model_ref: string;
+  display_name: string;
+  fallback_order: number;
+  context_window: number | null;
+  supports_tools: boolean;
+  price_in_per_mtok: number | null;
+  price_out_per_mtok: number | null;
+  /** Falso quando a credencial não resolve: o passo existe na configuração
+   *  mas seria pulado na execução. */
+  usable: boolean;
+  blocked_reason: string | null;
+}
+
+export interface Chain {
+  steps: ChainStep[];
+  usable_steps: number;
 }
 
 export interface HealthCheckResult {

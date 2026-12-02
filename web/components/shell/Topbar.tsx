@@ -5,6 +5,7 @@ import { LogOut, Search } from "lucide-react";
 import { api } from "@/lib/api";
 import type { Principal } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
+import { ThemeToggle } from "@/components/ui/ThemeToggle";
 
 export function Topbar({ principal }: { principal: Principal }) {
   const router = useRouter();
@@ -15,48 +16,57 @@ export function Topbar({ principal }: { principal: Principal }) {
     router.refresh();
   }
 
+  const initials = (principal.user?.display_name ?? "?")
+    .split(" ")
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+
   return (
-    <header className="flex h-[var(--spacing-topbar)] shrink-0 items-center gap-3 border-b bg-[var(--bg-surface)] px-3">
-      <div className="flex items-center gap-2 font-semibold">
+    <header className="flex h-[var(--spacing-topbar)] shrink-0 items-center gap-3 border-b bg-[var(--chrome)] px-3">
+      <div className="flex w-[228px] items-center gap-2">
         <span
           aria-hidden
-          className="grid h-6 w-6 place-items-center rounded-md bg-[var(--brand)] text-[11px] font-bold text-[var(--fg-on-solid)]"
+          className="grid h-6 w-6 place-items-center rounded-md bg-[var(--brand)] font-mono text-[10px] font-bold text-[var(--fg-on-solid)]"
         >
           AI
         </span>
-        <span className="text-h2">AI Hub</span>
+        <span className="text-h2 font-semibold tracking-tight">AI Hub</span>
       </div>
 
-      {/* Busca global — o ⌘K chega com o catálogo, em F1 */}
+      {/* Busca global — o ⌘K chega com o catálogo de agentes */}
       <button
         type="button"
         disabled
-        title="Busca global — disponível com o catálogo (F1)"
-        className="flex h-8 max-w-md flex-1 items-center gap-2 rounded-md border bg-[var(--bg-subtle)] px-2.5 text-body-sm text-[var(--fg-subtle)] disabled:cursor-not-allowed"
+        title="Busca global — disponível com o catálogo de agentes"
+        className="flex h-7 max-w-sm flex-1 items-center gap-2 rounded-md border border-[var(--border-strong)] bg-[var(--bg-inset)] px-2.5 text-body-sm text-[var(--fg-subtle)] disabled:cursor-not-allowed"
       >
-        <Search size={14} aria-hidden />
-        <span>Buscar agentes, bases, ferramentas…</span>
-        <kbd className="ml-auto rounded border bg-[var(--bg-surface)] px-1.5 py-0.5 font-mono text-[10px]">
-          ⌘K
-        </kbd>
+        <Search size={13} aria-hidden />
+        <span className="truncate">Buscar…</span>
+        <kbd className="ml-auto rounded-sm border px-1 font-mono text-[10px]">⌘K</kbd>
       </button>
 
       <div className="ml-auto flex items-center gap-3">
-        <div className="hidden text-right sm:block">
-          <div className="text-body-sm font-medium">
-            {principal.user?.display_name ?? principal.kind}
+        <ThemeToggle />
+        <div className="flex items-center gap-2 border-l pl-3">
+          <span
+            aria-hidden
+            className="grid h-6 w-6 place-items-center rounded-full bg-[var(--bg-subtle)] text-[10px] font-semibold text-[var(--fg-muted)]"
+          >
+            {initials}
+          </span>
+          <div className="hidden leading-tight sm:block">
+            <div className="text-caption font-medium">
+              {principal.user?.display_name ?? principal.kind}
+            </div>
+            <div className="font-mono text-[10px] text-[var(--fg-subtle)]">
+              {principal.role}
+            </div>
           </div>
-          <div className="text-caption text-[var(--fg-subtle)]">{principal.role}</div>
+          <Button variant="ghost" size="sm" onClick={handleLogout} aria-label="Sair">
+            <LogOut size={14} />
+          </Button>
         </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={handleLogout}
-          icon={<LogOut size={14} />}
-          aria-label="Sair"
-        >
-          Sair
-        </Button>
       </div>
     </header>
   );

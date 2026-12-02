@@ -30,7 +30,7 @@ from ai_hub.providers.openrouter import (
     OpenAICompatibleProvider,
     OpenRouterProvider,
 )
-from ai_hub.security.secrets import SecretNotFoundError, resolve_secret
+from ai_hub.security.secrets import SecretNotFoundError, resolve_credential
 
 log = get_logger(__name__)
 
@@ -64,12 +64,11 @@ class ProviderRegistry:
                 provider=provider.slug,
             )
         try:
-            return resolve_secret(provider.credential.backend, provider.credential.ref)
+            return resolve_credential(provider.credential)
         except SecretNotFoundError as exc:
             raise ProviderError(
                 ProviderErrorKind.AUTH_FAILED,
-                f"A credencial '{provider.credential.slug}' aponta para "
-                f"'{provider.credential.ref}', que está vazia ou ausente.",
+                str(exc),
                 provider=provider.slug,
             ) from exc
 

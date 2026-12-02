@@ -2,97 +2,139 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, RefreshCw, Star, Wifi, Wrench } from "lucide-react";
+import { Eye, EyeOff, RefreshCw, Star, Wifi, Wrench } from "lucide-react";
 import { ApiError, api } from "@/lib/api";
-import { compactNumber, absoluteTime, pricePerMtok } from "@/lib/format";
+import { absoluteTime, compactNumber, pricePerMtok } from "@/lib/format";
 import type { Provider } from "@/lib/types";
 import { Button } from "@/components/ui/Button";
+import { Chip, Mono } from "@/components/ui/Card";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Drawer } from "@/components/ui/Drawer";
+import { Field, Input, Switch } from "@/components/ui/Field";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
+import { ChainTab, PriorityControl } from "./ChainTab";
 
-type Tab = "conexao" | "modelos";
+type Tab = "conexao" | "cadeia" | "modelos";
 
 function ConnectionTab({ provider }: { provider: Provider }) {
   const queryClient = useQueryClient();
-  const { data: credentials } = useQuery({
-    queryKey: ["credentials"],
-    queryFn: api.credentials,
-  });
+  const [newKey, setNewKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
 
   const health = useMutation({
     mutationFn: () => api.providerHealthCheck(provider.slug),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["providers"] }),
   });
 
-  const setCredential = useMutation({
-    mutationFn: (credential_id: string | null) =>
-      api.updateProvider(provider.slug, { credential_id }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["providers"] }),
+  const update = useMutation({
+    mutationFn: (payload: Parameters<typeof api.updateProvider>[1]) =>
+      api.updateProvider(provider.slug, payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["providers"] });
+      await queryClient.invalidateQueries({ queryKey: ["credentials"] });
+      setNewKey("");
+    },
   });
-
-  const rows: [string, React.ReactNode][] = [
-    ["Tipo", <code key="k" className="font-mono text-body-sm">{provider.kind}</code>],
-    ["URL base", provider.base_url ?? <span className="text-[var(--fg-subtle)]">padrão do SDK</span>],
-    [
-      "Capacidades",
-      <div key="c" className="flex flex-wrap gap-1.5">
-        {Object.entries(provider.capabilities).map(([name, on]) => (
-          <span
-            key={name}
-            className={
-              on
-                ? "rounded-sm bg-[var(--bg-subtle)] px-1.5 py-0.5 text-caption"
-                : "rounded-sm px-1.5 py-0.5 text-caption text-[var(--fg-subtle)] line-through"
-            }
-          >
-            {name}
-          </span>
-        ))}
-      </div>,
-    ],
-  ];
 
   return (
     <div className="space-y-5">
-      <dl className="space-y-3">
-        {rows.map(([label, value]) => (
-          <div key={label} className="grid grid-cols-[120px_1fr] gap-3 text-body">
-            <dt className="text-[var(--fg-subtle)]">{label}</dt>
-            <dd className="min-w-0">{value}</dd>
-          </div>
-        ))}
-        <div className="grid grid-cols-[120px_1fr] gap-3 text-body">
-          <dt className="text-[var(--fg-subtle)]">Credencial</dt>
+      <dl className="space-y-2.5 text-body">
+        <div className="grid grid-cols-[110px_1fr] gap-3">
+          <dt className="text-[var(--fg-subtle)]">Tipo</dt>
           <dd>
-            <select
-              aria-label="Credencial do provedor"
-              value={provider.credential_id ?? ""}
-              onChange={(e) => setCredential.mutate(e.target.value || null)}
-              className="h-8 w-full rounded-md border bg-[var(--bg-surface)] px-2 text-body"
-            >
-              <option value="">— sem credencial —</option>
-              {(credentials?.data ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.slug} ({c.backend}:{c.ref}) {c.resolvable ? "" : "· não resolve"}
-                </option>
-              ))}
-            </select>
-            <p className="mt-1.5 flex items-center gap-1 text-caption text-[var(--fg-subtle)]">
-              <Eye size={12} aria-hidden />
-              O valor da credencial nunca é exibido nem retornado pela API.
-            </p>
+            <Mono>{provider.kind}</Mono>
+          </dd>
+        </div>
+        <div className="grid grid-cols-[110px_1fr] gap-3">
+          <dt className="text-[var(--fg-subtle)]">URL base</dt>
+          <dd className="min-w-0">
+            {provider.base_url ? (
+              <Mono>{provider.base_url}</Mono>
+            ) : (
+              <span className="text-[var(--fg-subtle)]">padrão do provedor</span>
+            )}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[110px_1fr] gap-3">
+          <dt className="text-[var(--fg-subtle)]">Capacidades</dt>
+          <dd className="flex flex-wrap gap-1.5">
+            {Object.entries(provider.capabilities).map(([name, on]) => (
+              <Chip key={name} tone={on ? "neutral" : "muted"}>
+                {name}
+              </Chip>
+            ))}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+          <dt className="text-[var(--fg-subtle)]">Prioridade</dt>
+          <dd>
+            <PriorityControl provider={provider} />
+          </dd>
+        </div>
+        <div className="grid grid-cols-[110px_1fr] items-center gap-3">
+          <dt className="text-[var(--fg-subtle)]">Ativo</dt>
+          <dd>
+            <Switch
+              checked={provider.enabled}
+              label={`${provider.enabled ? "Desabilitar" : "Habilitar"} ${provider.slug}`}
+              onChange={(enabled) => update.mutate({ enabled })}
+            />
           </dd>
         </div>
       </dl>
 
-      <div className="rounded-md border bg-[var(--bg-subtle)] p-3">
-        <div className="flex items-center justify-between gap-3">
+      <div className="rounded-md border bg-[var(--bg-inset)] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-h3 font-semibold">Chave de API</h3>
+          {provider.credential_hint ? (
+            <Mono className="text-[var(--fg-muted)]">{provider.credential_hint}</Mono>
+          ) : (
+            <span className="text-caption text-warning-600">não configurada</span>
+          )}
+        </div>
+        <p className="mt-1 text-caption text-[var(--fg-subtle)]">
+          {provider.credential_backend === "db"
+            ? "Guardada cifrada no banco. O valor não é exibido nem devolvido pela API."
+            : provider.credential_backend
+              ? `Lida de ${provider.credential_backend}: ${provider.credential_slug}.`
+              : "Nenhuma credencial vinculada — o provedor não consegue executar."}
+        </p>
+
+        <div className="mt-3 flex gap-1.5">
+          <Input
+            mono
+            type={showKey ? "text" : "password"}
+            autoComplete="off"
+            aria-label="Nova chave de API"
+            placeholder={provider.credential_hint ? "colar nova chave para rotacionar" : "colar chave"}
+            value={newKey}
+            onChange={(e) => setNewKey(e.target.value)}
+          />
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setShowKey((v) => !v)}
+            aria-label={showKey ? "Ocultar" : "Mostrar"}
+            icon={showKey ? <EyeOff size={14} /> : <Eye size={14} />}
+          />
+          <Button
+            variant="primary"
+            disabled={!newKey}
+            loading={update.isPending}
+            onClick={() => update.mutate({ api_key: newKey })}
+          >
+            {provider.credential_hint ? "Rotacionar" : "Salvar"}
+          </Button>
+        </div>
+      </div>
+
+      <div className="rounded-md border p-3">
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-h3 font-semibold">Conexão</span>
+              <h3 className="text-h3 font-semibold">Conexão</h3>
               <StatusBadge
                 status={
                   provider.health_status === "ok"
@@ -111,7 +153,7 @@ function ConnectionTab({ provider }: { provider: Provider }) {
             ) : null}
             {provider.health_checked_at ? (
               <p className="mt-0.5 text-caption text-[var(--fg-subtle)]">
-                verificada em {absoluteTime(provider.health_checked_at)}
+                {absoluteTime(provider.health_checked_at)}
               </p>
             ) : null}
           </div>
@@ -125,16 +167,17 @@ function ConnectionTab({ provider }: { provider: Provider }) {
         </div>
       </div>
 
-      {setCredential.error ? (
+      {update.error ? (
         <p role="alert" className="text-body-sm text-danger-600">
-          {setCredential.error instanceof ApiError
-            ? setCredential.error.problem.detail
-            : "Falha ao trocar a credencial."}
+          {update.error instanceof ApiError
+            ? update.error.problem.detail
+            : "Falha ao atualizar o provedor."}
         </p>
       ) : null}
     </div>
   );
 }
+
 
 function ModelsTab({ provider }: { provider: Provider }) {
   const queryClient = useQueryClient();
@@ -327,8 +370,8 @@ export function ProviderDrawer({
       subtitle={
         provider ? (
           <span className="font-mono">
-            {provider.slug} · {provider.enabled_model_count}/{provider.model_count} modelos
-            habilitados
+            {provider.slug} · prioridade {provider.priority} · {provider.chain_length} na
+            cadeia · {provider.enabled_model_count}/{provider.model_count} habilitados
           </span>
         ) : null
       }
@@ -340,14 +383,13 @@ export function ProviderDrawer({
             onChange={setTab}
             items={[
               { value: "conexao", label: "Conexão" },
-              { value: "modelos", label: "Modelos", count: provider.model_count },
+              { value: "cadeia", label: "Cadeia", count: provider.chain_length },
+              { value: "modelos", label: "Catálogo", count: provider.model_count },
             ]}
           />
-          {tab === "conexao" ? (
-            <ConnectionTab provider={provider} />
-          ) : (
-            <ModelsTab provider={provider} />
-          )}
+          {tab === "conexao" ? <ConnectionTab provider={provider} /> : null}
+          {tab === "cadeia" ? <ChainTab provider={provider} /> : null}
+          {tab === "modelos" ? <ModelsTab provider={provider} /> : null}
         </div>
       ) : null}
     </Drawer>

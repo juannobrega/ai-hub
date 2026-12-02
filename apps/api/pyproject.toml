@@ -20,6 +20,8 @@ dependencies = [
     "httpx>=0.28",
     "structlog>=24.4",
     "typer>=0.15",
+    # AES-GCM para cifrar segredos guardados no banco (ADR-0025).
+    "cryptography>=44.0",
     # SDKs dos provedores. Ficam confinados aos adapters em providers/:
     # nenhum módulo de domínio os importa (ADR-0003).
     "anthropic>=2.0,<3",

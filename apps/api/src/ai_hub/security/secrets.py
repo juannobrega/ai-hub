@@ -1,11 +1,17 @@
-"""Resolução de segredos por referência (ADR-0007).
+"""Resolução de segredos (ADR-0007, emendada pela ADR-0025).
 
-O banco guarda `{backend, ref}`; o valor vive fora. Duas responsabilidades:
+Dois modos:
 
-1. **Resolver** a referência no backend configurado, com cache de TTL curto.
+- `db`: o valor foi digitado na interface e está no banco, cifrado com AES-GCM
+  por chave derivada de `APP_SECRET_KEY` (ver `crypto.py`). É o padrão.
+- `env`/`vault`/...: só a referência está no banco; o valor vem de fora.
+
+Em ambos, duas responsabilidades se mantêm:
+
+1. **Resolver** com cache de TTL curto.
 2. **Registrar** todo valor resolvido para que o serializador de spans e o
-   logger possam substituí-lo por `***`. Sem isso, basta um payload de
-   ferramenta aparecer no trace para a credencial vazar na UI.
+   logger o substituam por `***`. Sem isso, basta um payload de ferramenta
+   aparecer no trace para a credencial vazar na UI.
 """
 
 import os
@@ -109,6 +115,13 @@ class SecretResolver:
                         f"Variável de ambiente '{ref.ref}' está vazia ou ausente."
                     )
                 return value
+            case "db":
+                # Não chega aqui: credencial de banco é resolvida com a linha
+                # em mão, por `resolve_credential`.
+                raise SecretBackendUnsupportedError(
+                    "Credencial de banco precisa ser resolvida com a linha "
+                    "carregada; use resolve_credential()."
+                )
             case "vault" | "aws_sm" | "gcp_sm":
                 # Entram quando a hospedagem for definida (pendência D-03).
                 raise SecretBackendUnsupportedError(
@@ -134,6 +147,39 @@ def resolve_secret(backend: str, ref: str) -> str:
     return resolver.resolve(SecretRef(backend=backend, ref=ref))
 
 
+def resolve_credential(credential: object) -> str:
+    """Resolve uma linha de `credentials`, seja cifrada no banco ou externa.
+
+    Recebe `object` em vez do modelo para não criar dependência de `db` dentro
+    de `security` — a camada de segurança não deve conhecer o ORM.
+    """
+    from ai_hub.security.crypto import DecryptionError, unseal
+
+    backend = getattr(credential, "backend", "")
+    if backend == "db":
+        ciphertext = getattr(credential, "secret_ciphertext", None)
+        nonce = getattr(credential, "secret_nonce", None)
+        if not ciphertext or not nonce:
+            raise SecretNotFoundError(
+                f"A credencial '{getattr(credential, 'slug', '?')}' está marcada "
+                "como guardada no banco, mas não tem valor. Reconfigure-a."
+            )
+        try:
+            value = unseal(ciphertext, nonce, getattr(credential, "key_id", "") or "")
+        except DecryptionError as exc:
+            raise SecretNotFoundError(str(exc)) from exc
+        registry.remember(value)
+        return value
+
+    ref = getattr(credential, "ref", None)
+    if not ref:
+        raise SecretNotFoundError(
+            f"A credencial '{getattr(credential, 'slug', '?')}' usa backend "
+            f"'{backend}' mas não tem referência configurada."
+        )
+    return resolve_secret(backend, ref)
+
+
 __all__ = [
     "REDACTED",
     "SecretBackendUnsupportedError",
@@ -142,6 +188,7 @@ __all__ = [
     "SecretRegistry",
     "SecretResolver",
     "registry",
+    "resolve_credential",
     "resolve_secret",
     "resolver",
 ]

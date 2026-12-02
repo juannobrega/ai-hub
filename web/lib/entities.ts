@@ -1,18 +1,19 @@
 import {
   Activity,
-  Bot,
-  ChartLine,
-  Clock,
+  Blocks,
+  BookMarked,
+  BrainCircuit,
+  ChartNoAxesCombined,
   Cpu,
   FlaskConical,
   KeyRound,
-  Library,
   ListTree,
-  Plug,
+  PlugZap,
   ScrollText,
   ShieldCheck,
+  Timer,
   Users,
-  Workflow,
+  Waypoints,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -20,15 +21,16 @@ import {
 /**
  * Ícone canônico por entidade (design system §7). Usado em TODA menção à
  * entidade — navegação, tabela, header, grafo, busca. Consistência de ícone é
- * o que faz um portal com 15 tipos de entidade ficar navegável.
+ * o que faz um portal com quinze tipos de entidade ficar navegável.
  */
 export const entityIcons = {
-  agent: Bot,
-  knowledgeBase: Library,
+  agent: Blocks,
+  knowledgeBase: BookMarked,
+  memory: BrainCircuit,
   tool: Wrench,
-  workflow: Workflow,
-  routine: Clock,
-  provider: Plug,
+  workflow: Waypoints,
+  routine: Timer,
+  provider: PlugZap,
   model: Cpu,
   run: Activity,
   span: ListTree,
@@ -36,7 +38,7 @@ export const entityIcons = {
   credential: KeyRound,
   team: Users,
   eval: FlaskConical,
-  metrics: ChartLine,
+  metrics: ChartNoAxesCombined,
   audit: ScrollText,
 } as const satisfies Record<string, LucideIcon>;
 

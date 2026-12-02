@@ -2,11 +2,11 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Info, Plus, TriangleAlert } from "lucide-react";
-import { ApiError, api } from "@/lib/api";
+import { ListOrdered, Plus, TriangleAlert } from "lucide-react";
+import { api } from "@/lib/api";
 import { entityIcons } from "@/lib/entities";
 import { relativeTime } from "@/lib/format";
-import type { Provider, ProviderKind } from "@/lib/types";
+import type { Provider } from "@/lib/types";
 import { AppShell } from "@/components/shell/AppShell";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
@@ -15,180 +15,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { TableSkeleton } from "@/components/ui/Skeleton";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { ProviderDrawer } from "./ProviderDrawer";
-
-const KINDS: { value: ProviderKind; label: string; hint: string }[] = [
-  { value: "anthropic", label: "Anthropic", hint: "API nativa; suporta cache de prompt" },
-  { value: "openrouter", label: "OpenRouter", hint: "Centenas de modelos de terceiros" },
-  {
-    value: "openai_compatible",
-    label: "Compatível com OpenAI",
-    hint: "Qualquer endpoint compatível — exige URL base",
-  },
-];
-
-function NewProviderForm({ onDone }: { onDone: () => void }) {
-  const queryClient = useQueryClient();
-  const [kind, setKind] = useState<ProviderKind>("anthropic");
-  const [slug, setSlug] = useState("anthropic");
-  const [displayName, setDisplayName] = useState("Anthropic");
-  const [baseUrl, setBaseUrl] = useState("");
-  const [credentialId, setCredentialId] = useState("");
-
-  const { data: credentials } = useQuery({ queryKey: ["credentials"], queryFn: api.credentials });
-
-  const mutation = useMutation({
-    mutationFn: () =>
-      api.createProvider({
-        slug,
-        kind,
-        display_name: displayName,
-        base_url: baseUrl || null,
-        credential_id: credentialId || null,
-      }),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["providers"] });
-      onDone();
-    },
-  });
-
-  function pickKind(next: ProviderKind) {
-    setKind(next);
-    const preset = KINDS.find((k) => k.value === next);
-    if (next !== "openai_compatible") {
-      setSlug(next);
-      setDisplayName(preset?.label ?? next);
-    }
-  }
-
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        mutation.mutate();
-      }}
-      className="rounded-lg border bg-[var(--bg-surface)] p-4"
-    >
-      <h2 className="text-h2 font-semibold">Novo provedor</h2>
-      <p className="mt-1 flex items-start gap-1.5 text-body-sm text-[var(--fg-muted)]">
-        <Info size={14} className="mt-0.5 shrink-0" aria-hidden />
-        <span>
-          Fica disponível para <strong>todos</strong> os agentes, ferramentas e bases do
-          workspace. Criar um agente não envolve credencial — envolve escolher um modelo
-          já habilitado.
-        </span>
-      </p>
-
-      <fieldset className="mt-4">
-        <legend className="mb-1.5 text-h3 font-medium">Tipo</legend>
-        <div className="grid gap-2 sm:grid-cols-3">
-          {KINDS.map((option) => (
-            <label
-              key={option.value}
-              className={
-                "cursor-pointer rounded-md border p-2.5 text-body-sm transition-colors " +
-                (kind === option.value
-                  ? "border-[var(--brand)] bg-[var(--bg-selected)]"
-                  : "hover:bg-[var(--bg-hover)]")
-              }
-            >
-              <input
-                type="radio"
-                name="kind"
-                value={option.value}
-                checked={kind === option.value}
-                onChange={() => pickKind(option.value)}
-                className="sr-only"
-              />
-              <span className="block font-medium">{option.label}</span>
-              <span className="mt-0.5 block text-caption text-[var(--fg-subtle)]">
-                {option.hint}
-              </span>
-            </label>
-          ))}
-        </div>
-      </fieldset>
-
-      <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        <div>
-          <label htmlFor="prov-slug" className="mb-1 block text-h3 font-medium">
-            Identificador
-          </label>
-          <input
-            id="prov-slug"
-            required
-            pattern="[a-z0-9]+(-[a-z0-9]+)*"
-            value={slug}
-            onChange={(e) => setSlug(e.target.value)}
-            className="h-8 w-full rounded-md border bg-[var(--bg-surface)] px-2.5 font-mono text-body"
-          />
-        </div>
-        <div>
-          <label htmlFor="prov-name" className="mb-1 block text-h3 font-medium">
-            Nome
-          </label>
-          <input
-            id="prov-name"
-            required
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
-            className="h-8 w-full rounded-md border bg-[var(--bg-surface)] px-2.5 text-body"
-          />
-        </div>
-        <div>
-          <label htmlFor="prov-url" className="mb-1 block text-h3 font-medium">
-            URL base {kind === "openai_compatible" ? "" : "(opcional)"}
-          </label>
-          <input
-            id="prov-url"
-            required={kind === "openai_compatible"}
-            placeholder={kind === "openai_compatible" ? "https://…/v1" : "padrão do SDK"}
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            className="h-8 w-full rounded-md border bg-[var(--bg-surface)] px-2.5 font-mono text-body"
-          />
-        </div>
-        <div>
-          <label htmlFor="prov-cred" className="mb-1 block text-h3 font-medium">
-            Credencial
-          </label>
-          <select
-            id="prov-cred"
-            value={credentialId}
-            onChange={(e) => setCredentialId(e.target.value)}
-            className="h-8 w-full rounded-md border bg-[var(--bg-surface)] px-2 text-body"
-          >
-            <option value="">— configurar depois —</option>
-            {(credentials?.data ?? []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.slug} {c.resolvable ? "" : "· não resolve"}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {mutation.error ? (
-        <p
-          role="alert"
-          className="mt-3 rounded-md bg-danger-50 px-2.5 py-2 text-body-sm text-danger-700 dark:bg-danger-500/10 dark:text-danger-500"
-        >
-          {mutation.error instanceof ApiError
-            ? mutation.error.problem.detail
-            : "Falha ao registrar o provedor."}
-        </p>
-      ) : null}
-
-      <div className="mt-4 flex gap-2">
-        <Button type="submit" variant="primary" loading={mutation.isPending}>
-          Registrar
-        </Button>
-        <Button type="button" variant="ghost" onClick={onDone}>
-          Cancelar
-        </Button>
-      </div>
-    </form>
-  );
-}
+import { ProviderForm } from "./ProviderForm";
 
 function DisableDialog({
   provider,
@@ -256,6 +83,61 @@ function DisableDialog({
   );
 }
 
+/** A ordem real de tentativa, atravessando provedores. */
+function GlobalChain() {
+  const { data } = useQuery({ queryKey: ["chain"], queryFn: api.chain });
+  const steps = data?.steps ?? [];
+  if (steps.length === 0) return null;
+
+  return (
+    <section className="overflow-hidden rounded-lg border bg-[var(--bg-surface)]">
+      <header className="flex items-center justify-between gap-3 border-b px-4 py-2.5">
+        <div>
+          <h2 className="flex items-center gap-2 text-h2 font-semibold">
+            <ListOrdered size={16} aria-hidden className="text-[var(--fg-subtle)]" />
+            Cadeia de fallback
+          </h2>
+          <p className="mt-0.5 text-caption text-[var(--fg-subtle)]">
+            Ordem real de tentativa: prioridade do provedor, depois posição do modelo.
+          </p>
+        </div>
+        <span className="shrink-0 text-caption text-[var(--fg-subtle)]">
+          {data?.usable_steps} de {steps.length} utilizáveis
+        </span>
+      </header>
+      <ol className="flex flex-wrap items-center gap-1.5 p-3">
+        {steps.map((step, index) => (
+          <li key={step.model_id} className="flex items-center gap-1.5">
+            {index > 0 ? (
+              <span aria-hidden className="text-[var(--fg-subtle)]">
+                →
+              </span>
+            ) : null}
+            <span
+              title={step.blocked_reason ?? `${step.provider_slug} · prioridade ${step.provider_priority}`}
+              className={
+                "inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-caption " +
+                (step.usable
+                  ? "border-[var(--border-strong)] bg-[var(--bg-subtle)]"
+                  : "border-dashed text-[var(--fg-subtle)] line-through")
+              }
+            >
+              <span className="font-sans font-semibold">{step.position}</span>
+              {step.model_ref}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {data && data.usable_steps < steps.length ? (
+        <p className="border-t bg-warning-50 px-4 py-2 text-caption text-warning-700 dark:bg-warning-500/10 dark:text-warning-500">
+          Passos riscados seriam pulados na execução — normalmente por credencial que
+          não resolve. A cadeia efetiva é menor do que parece.
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
 export default function ProvidersPage() {
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
@@ -293,7 +175,9 @@ export default function ProvidersPage() {
       />
 
       <div className="space-y-4 p-6">
-        {creating ? <NewProviderForm onDone={() => setCreating(false)} /> : null}
+        {creating ? <ProviderForm onDone={() => setCreating(false)} /> : null}
+
+        <GlobalChain />
 
         <div className="overflow-hidden rounded-lg border bg-[var(--bg-surface)]">
           {isLoading ? (
@@ -317,9 +201,10 @@ export default function ProvidersPage() {
                 <tr className="text-h3 text-[var(--fg-muted)]">
                   <th scope="col" className="px-4 py-2 font-semibold">Provedor</th>
                   <th scope="col" className="px-4 py-2 font-semibold">Tipo</th>
+                  <th scope="col" className="px-4 py-2 text-right font-semibold">Prio.</th>
                   <th scope="col" className="px-4 py-2 font-semibold">Conexão</th>
-                  <th scope="col" className="px-4 py-2 font-semibold">Modelos</th>
-                  <th scope="col" className="px-4 py-2 font-semibold">Credencial</th>
+                  <th scope="col" className="px-4 py-2 font-semibold">Cadeia</th>
+                  <th scope="col" className="px-4 py-2 font-semibold">Chave</th>
                   <th scope="col" className="px-4 py-2 text-center font-semibold">Ativo</th>
                 </tr>
               </thead>
@@ -339,6 +224,9 @@ export default function ProvidersPage() {
                     <td className="px-4 font-mono text-body-sm text-[var(--fg-muted)]">
                       {provider.kind}
                     </td>
+                    <td className="px-4 text-right font-mono text-body-sm text-[var(--fg-muted)]">
+                      {provider.priority}
+                    </td>
                     <td className="px-4">
                       <StatusBadge
                         status={
@@ -357,11 +245,20 @@ export default function ProvidersPage() {
                       ) : null}
                     </td>
                     <td className="px-4 text-body-sm">
-                      <span className="font-medium">{provider.enabled_model_count}</span>
-                      <span className="text-[var(--fg-subtle)]"> de {provider.model_count}</span>
+                      {provider.chain_length > 0 ? (
+                        <span className="inline-flex items-center gap-1">
+                          <ListOrdered size={13} aria-hidden className="text-[var(--fg-subtle)]" />
+                          <span className="font-medium">{provider.chain_length}</span>
+                          <span className="text-[var(--fg-subtle)]">
+                            de {provider.model_count}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-[var(--fg-subtle)]">sem cadeia</span>
+                      )}
                     </td>
                     <td className="px-4 font-mono text-body-sm text-[var(--fg-muted)]">
-                      {provider.credential_slug ?? (
+                      {provider.credential_hint ?? (
                         <span className="font-sans text-warning-600">não configurada</span>
                       )}
                     </td>

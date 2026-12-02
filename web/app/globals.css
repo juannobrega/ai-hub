@@ -67,11 +67,11 @@
   --text-caption: 0.75rem;
   --text-caption--line-height: 1rem;
 
-  /* Raio */
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 12px;
+  /* Raio — mais contido: ferramenta de operação, não aplicativo de consumo */
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-lg: 7px;
+  --radius-xl: 10px;
 
   /* Sombra — discreta: profundidade vem de borda */
   --shadow-xs: 0 1px 2px rgb(15 23 42 / 0.05);
@@ -92,12 +92,13 @@
 /* ─── Tokens semânticos ─────────────────────────────────────────────────── */
 
 :root {
-  --bg-canvas: var(--color-neutral-50);
+  --bg-canvas: var(--color-neutral-100);
   --bg-surface: var(--color-neutral-0);
   --bg-raised: var(--color-neutral-0);
   --bg-subtle: var(--color-neutral-100);
   --bg-hover: var(--color-neutral-100);
   --bg-selected: var(--color-brand-50);
+  --bg-inset: var(--color-neutral-50);
   --border: var(--color-neutral-200);
   --border-strong: var(--color-neutral-300);
   --fg: var(--color-neutral-900);
@@ -107,25 +108,28 @@
   --brand: var(--color-brand-600);
   --brand-hover: var(--color-brand-700);
   --focus-ring: var(--color-brand-600);
+  --chrome: var(--color-neutral-0);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg-canvas: var(--color-neutral-950);
+    --bg-canvas: #0a0f1a;
     --bg-surface: var(--color-neutral-900);
     --bg-raised: var(--color-neutral-800);
-    --bg-subtle: var(--color-neutral-800);
+    --bg-subtle: #16202f;
     --bg-hover: #1b2638;
     --bg-selected: #1e2449;
-    --border: var(--color-neutral-700);
-    --border-strong: var(--color-neutral-600);
+    --bg-inset: #0d1521;
+    --border: #243143;
+    --border-strong: #33425a;
     --fg: var(--color-neutral-50);
     --fg-muted: var(--color-neutral-400);
-    --fg-subtle: var(--color-neutral-500);
+    --fg-subtle: #7c8ba1;
     --brand: var(--color-brand-500);
     --brand-hover: var(--color-brand-300);
     --focus-ring: var(--color-brand-300);
+    --chrome: #0d1521;
     color-scheme: dark;
   }
 }
@@ -185,4 +189,44 @@ body {
 ::selection {
   background: var(--color-brand-100);
   color: var(--color-neutral-900);
+}
+
+/* Barra de rolagem discreta: em telas densas, a barra padrão do sistema
+   compete com o conteúdo. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Tabela densa: cabeçalho fixo com separação sem sombra. */
+.table-sticky thead th {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--bg-subtle);
+  box-shadow: inset 0 -1px 0 var(--border);
+}
+
+/* Fundo quadriculado sutil para áreas de "canvas" (grafos, editores). */
+.grid-surface {
+  background-color: var(--bg-inset);
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: -1px -1px;
+  opacity: 1;
 }

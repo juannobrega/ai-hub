@@ -17,6 +17,7 @@ planning/
 | Doc | Leia para |
 |---|---|
 | [Visão geral](01-produto/visao-geral.md) | Entender o problema, objetivos, personas, escopo e glossário |
+| [Anatomia do agente](01-produto/anatomia-do-agente.md) | As quatro camadas de um agente: caminho de URL, componentes compartilhados, memória própria e models |
 | [Funcionalidades](01-produto/funcionalidades.md) | Ver o catálogo completo de features, com prioridade e fase |
 | [Frontend e UX](01-produto/frontend-ux.md) | Projetar as telas: shell, catálogo, páginas de entidade, playground, traces, **wizard de criação de agente**, **configurações** |
 | [Design system](01-produto/design-system.md) | Tokens de cor, tipografia, densidade, componentes, acessibilidade, atalhos |

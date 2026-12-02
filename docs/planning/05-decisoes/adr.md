@@ -46,6 +46,8 @@ qualquer engenheiro com um argumento melhor).
 | [0022](#adr-0022) | Deploy via Coolify; o compose é o contrato | Juan Pablo | aceita |
 | [0023](#adr-0023) | Filesystem em dev, S3-compatível em prod (sem MinIO) | Claude Opus 5 | aceita |
 | [0024](#adr-0024) | Workspace de demonstração semeado | Claude Opus 5 | aceita |
+| [0025](#adr-0025) | Segredo digitado na UI, cifrado no banco (emenda à 0007) | Juan Pablo | aceita |
+| [0026](#adr-0026) | Cadeia de fallback ordenada entre modelos e provedores | Juan Pablo | aceita |
 
 ---
 
@@ -222,7 +224,11 @@ produto a um terceiro e complicam RBAC e retenção por classificação de dado.
 <a id="adr-0007"></a>
 ## ADR-0007 — Segredos apenas por referência
 
-**Status:** aceita · **Decisor:** Claude Opus 5 · **Data:** 2026-12-01
+> **Emendada pela [ADR-0025](#adr-0025)** em 2026-12-02: o segredo passou a
+> poder ser digitado na interface e guardado no banco, cifrado. A propriedade
+> central — um dump do banco não revela credencial — foi preservada.
+
+**Status:** aceita (parcialmente substituída) · **Decisor:** Claude Opus 5 · **Data:** 2026-12-01
 **Base da decisão:** o Hub concentra credenciais de LLM e de sistemas internos num só
 lugar, e expõe traces com payloads de ferramenta na UI. A combinação "credencial no
 banco" + "payload visível na tela" é vazamento esperando acontecer.
@@ -780,3 +786,109 @@ automaticamente em produção — só por comando explícito.
 **Alternativa descartada.** Esperar o caso real para só então validar F2. Deixaria duas
 fases sem critério de aceite por tempo indeterminado, e inverteria a ordem pedida: o
 dono do produto quer ver o app para decidir o caso, não decidir o caso para ver o app.
+
+---
+
+<a id="adr-0025"></a>
+## ADR-0025 — Segredo digitado na interface e guardado cifrado no banco
+
+**Status:** aceita · **Decisor:** Juan Pablo (produto) · **Data:** 2026-12-02
+**Base da decisão:** instrução direta — *"o provider deve ser configurado na
+própria UI... sem ser via env e salvo no banco"*.
+
+**Emenda à [ADR-0007](#adr-0007).** Aquela decisão foi minha, e dizia que o
+banco guardaria apenas referências. O dono do produto decidiu o contrário, pelo
+motivo certo: exigir acesso ao servidor e um *deploy* para cadastrar uma chave
+torna a tela de provedores decorativa.
+
+**Minha ressalva, registrada e superada:** segredo no banco amplia o impacto de
+um vazamento de dump. Levantei isso e a decisão foi mantida — como deve ser,
+é escolha de produto.
+
+**Decisão.** O valor pode ser digitado na interface e guardado no banco,
+**cifrado com AES-GCM** por chave derivada de `APP_SECRET_KEY` via HKDF-SHA256.
+A `APP_SECRET_KEY` continua fora do banco. Cada registro guarda:
+
+| Campo | Para quê |
+|---|---|
+| `secret_ciphertext`, `secret_nonce` | O valor, cifrado e autenticado |
+| `key_id` | Impressão digital da chave que cifrou — `APP_SECRET_KEY` trocada produz erro claro em vez de bytes sem sentido |
+| `hint` | Prefixo e últimos 4 caracteres, para conferir *qual* chave foi configurada |
+
+O backend `env` continua disponível para quem preferir cofre externo; `db` é o
+padrão.
+
+**O que foi preservado da ADR-0007.** A propriedade que mais importa continua
+valendo: **um dump do Postgres, sozinho, não revela credencial nenhuma**.
+Nenhum endpoint devolve o valor, nenhum schema o expõe, e o registro de
+auditoria guarda o `hint`, nunca o segredo.
+
+**Consequências.**
+
+- Perder a `APP_SECRET_KEY` inutiliza todas as credenciais guardadas — elas
+  precisam ser redigitadas. É o custo de não ter cofre externo, e está
+  documentado na tela.
+- Rotação da chave de cifragem exige recifrar os registros. O `key_id` existe
+  para que uma futura rotina de rotação saiba o que falta.
+- Verificado em execução: texto claro ausente do ciphertext, alteração de um
+  byte recusada pela autenticação do AES-GCM, `key_id` divergente rejeitado com
+  mensagem acionável.
+
+**Alternativa descartada.** Guardar em texto claro, que seria a leitura literal
+de "salvo no banco". Rejeitada porque o requisito é *configurar pela UI*, e a
+cifragem atende isso sem custo perceptível para quem usa.
+
+---
+
+<a id="adr-0026"></a>
+## ADR-0026 — Cadeia de fallback ordenada entre modelos e provedores
+
+**Status:** aceita · **Decisor:** Juan Pablo (produto) · **Data:** 2026-12-02
+**Base da decisão:** instrução direta — *"todos os providers deve ser possível
+adicionar mais de um modelo no provedor, colocando a ordem de chamada... se o
+haiku falhar ele chama o sonnet, falhar, ele vai para outro provider"*.
+
+**Decisão.** A cadeia é **global e ordenada**, montada de duas colunas:
+
+```
+providers.priority      ordem entre provedores (menor tenta primeiro)
+models.fallback_order   ordem dentro do provedor (1 tenta primeiro)
+```
+
+Esgotados os modelos de um provedor, a execução passa ao provedor seguinte.
+Modelo sem `fallback_order` fica fora da cadeia: continua escolhível a dedo por
+um agente, mas não entra na sequência automática.
+
+**Política de erro — a parte que exige julgamento.** Nem toda falha justifica
+trocar de candidato:
+
+| Vale trocar | Por quê |
+|---|---|
+| `rate_limited`, `overloaded`, `timeout`, `upstream_error` | Transitório: outro caminho pode responder |
+| `context_length_exceeded` | O próximo candidato pode ter janela maior |
+| `auth_failed` | Cada provedor tem credencial própria |
+| `model_not_found` | O modelo pode ter sido retirado só ali |
+
+| **Não** vale trocar | Por quê |
+|---|---|
+| `invalid_request` | Bug nosso (schema de ferramenta, parâmetro inválido): repetir em outro modelo dá o mesmo erro e só gasta dinheiro |
+| `content_filtered` | Decisão de política, não indisponibilidade |
+
+Dentro de cada candidato há retry com backoff exponencial e jitter, respeitando
+`Retry-After` quando o provedor o envia.
+
+**Regra do ponto sem volta (streaming).** O fallback só acontece **enquanto
+nada de conteúdo foi emitido**. Depois do primeiro token ou da primeira chamada
+de ferramenta, trocar de modelo produziria uma resposta costurada de dois
+modelos diferentes — pior que um erro honesto, e impossível de depurar depois.
+A partir dali o erro sobe.
+
+**Visibilidade.** Toda tentativa vira um registro (`Attempt`) com candidato,
+número da tentativa, duração e erro. Fallback invisível é fallback perigoso:
+sem o registro, ninguém percebe que o provedor primário está fora há uma
+semana.
+
+**Consequências.** A tela de provedores precisa mostrar a cadeia **resolvida**,
+e marcar os passos que seriam pulados (credencial que não resolve) — senão
+promete uma rede de segurança que a execução não tem. O preview usa o mesmo
+código da execução, para que as duas não divirjam.

@@ -1,4 +1,5 @@
 import type {
+  Chain,
   Credential,
   HealthCheckResult,
   Model,
@@ -103,10 +104,17 @@ export const api = {
     name: string;
     kind?: string;
     backend: string;
-    ref: string;
+    /** Somente escrita: cifrado na recepção, nunca devolvido. */
+    secret?: string;
+    ref?: string;
   }) =>
     request<Credential>("/v1/credentials", {
       method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateCredential: (id: string, payload: { name?: string; secret?: string; ref?: string }) =>
+    request<Credential>(`/v1/credentials/${id}`, {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
   deleteCredential: (id: string) =>
@@ -120,7 +128,10 @@ export const api = {
     kind: ProviderKind;
     display_name: string;
     base_url?: string | null;
+    /** Somente escrita: vira credencial cifrada do provedor. */
+    api_key?: string | null;
     credential_id?: string | null;
+    priority?: number;
   }) =>
     request<Provider>("/v1/providers", {
       method: "POST",
@@ -131,7 +142,9 @@ export const api = {
     payload: Partial<{
       display_name: string;
       base_url: string | null;
+      api_key: string;
       credential_id: string | null;
+      priority: number;
       enabled: boolean;
     }>,
   ) =>
@@ -148,6 +161,14 @@ export const api = {
   providerImpact: (idOrSlug: string) =>
     request<ProviderImpact>(`/v1/providers/${idOrSlug}/impact`),
 
+  // ─── Cadeia de fallback ─────────────────────────────────────────────────
+  chain: () => request<Chain>("/v1/providers/chain"),
+  setFallbackChain: (idOrSlug: string, modelIds: string[]) =>
+    request<Page<Model>>(`/v1/providers/${idOrSlug}/fallback-chain`, {
+      method: "PUT",
+      body: JSON.stringify({ model_ids: modelIds }),
+    }),
+
   // ─── Modelos ────────────────────────────────────────────────────────────
   models: (params: { provider?: string; enabled?: boolean; q?: string; limit?: number } = {}) => {
     const search = new URLSearchParams();
@@ -162,6 +183,7 @@ export const api = {
     payload: Partial<{
       enabled: boolean;
       is_default: boolean;
+      fallback_order: number | null;
       price_in_per_mtok: number | null;
       price_out_per_mtok: number | null;
       context_window: number;

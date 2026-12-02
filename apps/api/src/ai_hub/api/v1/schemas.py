@@ -4,7 +4,15 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 SLUG_PATTERN = r"^[a-z0-9]+(?:-[a-z0-9]+)*$"
 
@@ -137,12 +145,35 @@ class Page[T](BaseModel):
 
 
 class CredentialCreate(BaseModel):
+    """Criação de credencial.
+
+    `secret` é **somente escrita**: é cifrado na recepção e nenhum endpoint o
+    devolve. Para backend externo, informe `ref` em vez de `secret`.
+    """
+
     slug: str = Field(pattern=SLUG_PATTERN, min_length=2, max_length=100)
     name: str = Field(min_length=2, max_length=200)
     kind: Literal["api_key", "bearer", "basic", "header", "oauth2"] = "api_key"
-    backend: Literal["env", "vault", "aws_sm", "gcp_sm"] = "env"
-    ref: str = Field(min_length=1, max_length=500)
-    """Onde o valor está: nome da variável de ambiente, caminho no cofre, etc."""
+    backend: Literal["db", "env", "vault", "aws_sm", "gcp_sm"] = "db"
+    secret: str | None = Field(default=None, min_length=1, max_length=8000)
+    ref: str | None = Field(default=None, max_length=500)
+    """Onde o valor está, para backend externo: variável de ambiente, caminho
+    no cofre. Ignorado quando `backend="db"`."""
+
+    @model_validator(mode="after")
+    def _coerente(self) -> "CredentialCreate":
+        if self.backend == "db" and not self.secret:
+            raise ValueError("backend 'db' exige o campo 'secret'")
+        if self.backend != "db" and not self.ref:
+            raise ValueError(f"backend '{self.backend}' exige o campo 'ref'")
+        return self
+
+
+class CredentialUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    secret: str | None = Field(default=None, min_length=1, max_length=8000)
+    """Rotação: substitui o valor guardado. Nunca é devolvido."""
+    ref: str | None = Field(default=None, max_length=500)
 
 
 class CredentialOut(ORMModel):
@@ -151,31 +182,59 @@ class CredentialOut(ORMModel):
     name: str
     kind: str
     backend: str
-    ref: str
+    ref: str | None
+    hint: str | None
+    """Dica do valor — prefixo e últimos caracteres. Suficiente para conferir
+    qual chave foi configurada, insuficiente para usá-la."""
     last_used_at: datetime | None
     resolvable: bool = False
-    """Se o valor pode ser lido agora. Falso aponta variável ausente ou vazia
-    antes de alguém descobrir isso numa chamada de produção."""
+    """Se o valor pode ser lido agora. Falso aponta variável ausente ou chave
+    de cifragem trocada antes de uma chamada de produção descobrir."""
+    resolve_error: str | None = None
     used_by_providers: int = 0
 
 
 # ─── Provedores ─────────────────────────────────────────────────────────────
 
 
+ProviderKind = Literal["anthropic", "openrouter", "custom"]
+
+
 class ProviderCreate(BaseModel):
+    """Tudo em um formulário: tipo, chave e ordem de tentativa.
+
+    `api_key` é somente escrita — cria a credencial cifrada automaticamente, de
+    modo que configurar um provedor não exija passar antes pela tela de
+    credenciais nem tocar em variável de ambiente.
+    """
+
     slug: str = Field(pattern=SLUG_PATTERN, min_length=2, max_length=100)
-    kind: Literal["anthropic", "openrouter", "openai_compatible"]
+    kind: ProviderKind
     display_name: str = Field(min_length=2, max_length=200)
     base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, min_length=1, max_length=8000)
     credential_id: UUID | None = None
+    """Alternativa ao `api_key`: reaproveitar credencial já registrada."""
+    priority: int = Field(default=100, ge=1, le=9999)
     config: dict[str, object] = Field(default_factory=dict)
     enabled: bool = True
+
+    @model_validator(mode="after")
+    def _coerente(self) -> "ProviderCreate":
+        if self.kind == "custom" and not self.base_url:
+            raise ValueError("provedor 'custom' exige URL base")
+        if self.api_key and self.credential_id:
+            raise ValueError("informe api_key OU credential_id, não os dois")
+        return self
 
 
 class ProviderUpdate(BaseModel):
     display_name: str | None = Field(default=None, min_length=2, max_length=200)
     base_url: str | None = Field(default=None, max_length=500)
+    api_key: str | None = Field(default=None, min_length=1, max_length=8000)
+    """Rotação da chave. Nunca é devolvida."""
     credential_id: UUID | None = None
+    priority: int | None = Field(default=None, ge=1, le=9999)
     config: dict[str, object] | None = None
     enabled: bool | None = None
 
@@ -191,11 +250,16 @@ class ProviderOut(ORMModel):
     capabilities: dict[str, object] = Field(default_factory=dict)
     config: dict[str, object] = Field(default_factory=dict)
     enabled: bool
+    priority: int
     health_status: str | None
     health_detail: str | None
     health_checked_at: datetime | None
+    credential_hint: str | None = None
+    credential_backend: str | None = None
     model_count: int = 0
     enabled_model_count: int = 0
+    chain_length: int = 0
+    """Quantos modelos deste provedor estão na cadeia de fallback."""
 
 
 class HealthCheckResult(BaseModel):
@@ -245,7 +309,41 @@ class ModelOut(ORMModel):
     embedding_dim: int | None
     enabled: bool
     is_default: bool
+    fallback_order: int | None
     deprecated_at: datetime | None
+
+
+class FallbackChainUpdate(BaseModel):
+    """Define a cadeia do provedor: a ordem da lista é a ordem de tentativa.
+
+    Modelos listados são habilitados e recebem posição 1..N. Modelos fora da
+    lista saem da cadeia (mas continuam habilitados e escolhíveis a dedo).
+    """
+
+    model_ids: list[UUID] = Field(max_length=20)
+
+
+class ChainStep(BaseModel):
+    position: int
+    provider_slug: str
+    provider_priority: int
+    model_id: UUID
+    model_ref: str
+    display_name: str
+    fallback_order: int
+    context_window: int | None
+    supports_tools: bool
+    price_in_per_mtok: float | None
+    price_out_per_mtok: float | None
+    usable: bool
+    """Falso quando a credencial do provedor não resolve — o candidato existe
+    na configuração mas seria pulado na execução."""
+    blocked_reason: str | None = None
+
+
+class ChainOut(BaseModel):
+    steps: list[ChainStep]
+    usable_steps: int
 
 
 class ModelUpdate(BaseModel):
@@ -258,3 +356,4 @@ class ModelUpdate(BaseModel):
     price_out_per_mtok: float | None = Field(default=None, ge=0)
     enabled: bool | None = None
     is_default: bool | None = None
+    fallback_order: int | None = Field(default=None, ge=1, le=20)
