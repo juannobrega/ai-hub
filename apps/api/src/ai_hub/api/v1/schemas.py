@@ -538,3 +538,108 @@ class RunOut(ORMModel):
 
 class RunDetail(RunOut):
     spans: list[SpanOut] = Field(default_factory=list)
+
+
+# ─── Pipeline de criação ────────────────────────────────────────────────────
+
+
+class AgentCreationRequest(BaseModel):
+    description: str = Field(
+        min_length=15,
+        max_length=4000,
+        description="O que o agente deve fazer, em linguagem natural.",
+    )
+    max_cost_usd: float = Field(default=1.0, gt=0, le=20)
+    """Teto do processo de criação, separado do teto do agente: são dezenas de
+    chamadas de LLM (ADR-0028)."""
+    preferences: dict[str, object] = Field(default_factory=dict)
+
+
+class PipelineAnswers(BaseModel):
+    answers: dict[str, str] = Field(min_length=1)
+
+
+class PipelineStepOut(ORMModel):
+    name: str
+    position: int
+    status: str
+    attempts: int
+    artifact: dict[str, object] | None
+    error: dict[str, object] | None
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None
+    model_ref: str | None
+    duration_ms: int | None
+
+
+class PipelineOut(ORMModel):
+    id: UUID
+    description: str
+    status: str
+    current_step: str | None
+    agent_id: UUID | None
+    agent_slug: str | None = None
+    url_path: str | None = None
+    open_questions: list[dict[str, object]]
+    error: dict[str, object] | None
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None
+    max_cost_usd: float
+    created_at: datetime
+    finished_at: datetime | None
+    steps: list[PipelineStepOut] = Field(default_factory=list)
+
+
+class PipelineDetail(PipelineOut):
+    blueprint: dict[str, object] | None = None
+    specification: dict[str, object] | None = None
+
+
+# ─── Chat ───────────────────────────────────────────────────────────────────
+
+
+class ChatMessageOut(ORMModel):
+    id: UUID
+    seq: int
+    role: str
+    content: list[dict[str, object]]
+    tokens_in: int | None
+    tokens_out: int | None
+    cost_usd: float | None
+    model_ref: str | None
+    used_fallback: bool
+    created_at: datetime
+
+
+class ConversationOut(ORMModel):
+    id: UUID
+    agent_id: UUID | None
+    title: str | None
+    channel: str
+    last_activity_at: datetime | None
+    created_at: datetime
+    message_count: int = 0
+
+
+class ConversationDetail(ConversationOut):
+    messages: list[ChatMessageOut] = Field(default_factory=list)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=100_000)
+    conversation_id: UUID | None = None
+    """Omitido, abre uma conversa nova."""
+
+
+class PublicAgentOut(BaseModel):
+    """O que a tela de chat precisa saber do agente — sem configuração."""
+
+    slug: str
+    url_path: str
+    name: str
+    description: str
+    lifecycle: str
+    tools: list[str] = Field(default_factory=list)
+    model_ref: str | None = None

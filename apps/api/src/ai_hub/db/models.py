@@ -337,6 +337,17 @@ class AgentVersion(Base):
     )
     output_schema: Mapped[dict[str, object] | None] = mapped_column(JSONB)
 
+    specification: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    """Contrato entre o pipeline e o runtime (ADR-0028), validável por JSON
+    Schema e versionado em `schema_version`. As colunas acima guardam o que
+    precisa de chave estrangeira e índice; o resto vive aqui."""
+    blueprint: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    """O projeto que originou esta versão, quando veio do pipeline. Permite
+    auditar *por que* a configuração ficou assim."""
+    pipeline_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("agent_pipelines.id", ondelete="SET NULL")
+    )
+
     changelog: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(
@@ -349,6 +360,157 @@ class AgentVersion(Base):
 
     agent: Mapped[Agent] = relationship(back_populates="versions", foreign_keys=[agent_id])
     model: Mapped[Model] = relationship(lazy="selectin")
+
+
+class AgentPipeline(Base, TimestampMixin):
+    """Uma execução do pipeline de criação (ADR-0028).
+
+    O estado vive aqui e nas etapas, não em memória do processo: criar um
+    agente envolve dezenas de chamadas de LLM, e um reinício no meio não pode
+    obrigar a recomeçar da análise de intenção.
+    """
+
+    __tablename__ = "agent_pipelines"
+    __table_args__ = (Index("ix_pipelines_status", "workspace_id", "status", "created_at"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    """A descrição em linguagem natural, como a pessoa escreveu. Preservada
+    porque é a intenção original, e toda etapa seguinte é interpretação."""
+    preferences: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="queued")
+    """queued | running | awaiting_input | awaiting_approval | succeeded
+    | failed | cancelled"""
+    current_step: Mapped[str | None] = mapped_column(String(40))
+
+    agent_id: Mapped[UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="SET NULL"))
+    """Preenchido na publicação. Nulo enquanto o agente não existe."""
+    blueprint: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    specification: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+
+    open_questions: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    """Lacunas que exigem resposta. Só entram aqui as que mudam comportamento
+    ou segurança — o resto vira pressuposto explícito."""
+    answers: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+
+    error: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    tokens_in: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    tokens_out: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    max_cost_usd: Mapped[Decimal] = mapped_column(
+        Numeric(12, 6), nullable=False, server_default="1.00"
+    )
+    """Teto do pipeline, separado do teto do agente: são vinte a cinquenta
+    chamadas de LLM, e um loop de otimização é um loop caro."""
+
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    steps: Mapped[list["PipelineStep"]] = relationship(
+        back_populates="pipeline", cascade="all, delete-orphan", order_by="PipelineStep.position"
+    )
+
+
+class PipelineStep(Base):
+    """Estado de uma etapa. O resultado fica no `artifact`.
+
+    Etapa concluída tem o artefato persistido: falha na avaliação não obriga a
+    repetir a análise de intenção.
+    """
+
+    __tablename__ = "pipeline_steps"
+    __table_args__ = (UniqueConstraint("pipeline_id", "name"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    pipeline_id: Mapped[UUID] = mapped_column(
+        ForeignKey("agent_pipelines.id", ondelete="CASCADE"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(40), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="pending")
+    """pending | running | completed | failed | skipped | awaiting_input"""
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+    artifact: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    error: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    tokens_in: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    tokens_out: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    model_ref: Mapped[str | None] = mapped_column(String(200))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+
+    pipeline: Mapped[AgentPipeline] = relationship(back_populates="steps")
+
+
+class Conversation(Base, TimestampMixin):
+    """Conversa com um agente (ADR-0029).
+
+    Persistida porque recarregar a página não pode apagar o contexto — é o
+    primeiro reflexo de quem está testando um agente.
+    """
+
+    __tablename__ = "conversations"
+    __table_args__ = (Index("ix_conversations_agente", "agent_id", "last_activity_at"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    agent_id: Mapped[UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    title: Mapped[str | None] = mapped_column(String(200))
+    channel: Mapped[str] = mapped_column(String(20), nullable=False, server_default="chat")
+    """chat | playground | api"""
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    messages: Mapped[list["ChatMessage"]] = relationship(
+        back_populates="conversation", cascade="all, delete-orphan", order_by="ChatMessage.seq"
+    )
+
+
+class ChatMessage(Base):
+    """Mensagem de uma conversa.
+
+    Guarda blocos (texto, uso de ferramenta, resultado) em vez de só texto,
+    para que a interface possa mostrar o que o agente fez, e não apenas o que
+    ele disse.
+    """
+
+    __tablename__ = "messages"
+    __table_args__ = (UniqueConstraint("conversation_id", "seq"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    conversation_id: Mapped[UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    """user | assistant"""
+    content: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    model_ref: Mapped[str | None] = mapped_column(String(200))
+    used_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
 
 class Memory(Base, TimestampMixin):
