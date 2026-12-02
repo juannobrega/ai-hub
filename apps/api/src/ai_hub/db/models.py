@@ -6,6 +6,7 @@ com um único workspace na v1.
 """
 
 from datetime import datetime
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
@@ -14,6 +15,8 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -110,6 +113,88 @@ class Credential(Base, TimestampMixin):
     backend: Mapped[str] = mapped_column(String(20), nullable=False)
     ref: Mapped[str] = mapped_column(Text, nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Provider(Base, TimestampMixin):
+    """Fornecedor de inferência, global ao workspace (ADR-0011).
+
+    Agentes e ferramentas consomem provedores; não os configuram. Criar ou
+    editar um agente nunca envolve credencial: envolve escolher um modelo de um
+    catálogo já habilitado.
+    """
+
+    __tablename__ = "providers"
+    __table_args__ = (UniqueConstraint("workspace_id", "slug"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(30), nullable=False)
+    """anthropic | openai_compatible | voyage | local"""
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    base_url: Mapped[str | None] = mapped_column(Text)
+    credential_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("credentials.id", ondelete="SET NULL")
+    )
+    capabilities: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    config: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    health_status: Mapped[str | None] = mapped_column(String(20))
+    """ok | degraded | down | None (nunca testado)"""
+    health_detail: Mapped[str | None] = mapped_column(Text)
+    health_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    credential: Mapped["Credential | None"] = relationship(lazy="selectin")
+    models: Mapped[list["Model"]] = relationship(
+        back_populates="provider", cascade="all, delete-orphan"
+    )
+
+
+class Model(Base, TimestampMixin):
+    """Modelo oferecido por um provedor.
+
+    Preço nulo é significativo: aparece como "—" na UI e no trace, nunca como
+    zero. Zero mentiria no dashboard de custo.
+    """
+
+    __tablename__ = "models"
+    __table_args__ = (
+        UniqueConstraint("provider_id", "model_ref"),
+        Index("ix_models_enabled", "provider_id", "enabled"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    provider_id: Mapped[UUID] = mapped_column(
+        ForeignKey("providers.id", ondelete="CASCADE"), nullable=False
+    )
+    model_ref: Mapped[str] = mapped_column(String(200), nullable=False)
+    """Identificador no provedor: "claude-opus-5", "anthropic/claude-opus-5"."""
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    family: Mapped[str | None] = mapped_column(String(50))
+    modality: Mapped[str] = mapped_column(String(20), nullable=False, server_default="chat")
+    context_window: Mapped[int | None] = mapped_column(Integer)
+    max_output_tokens: Mapped[int | None] = mapped_column(Integer)
+    supports_tools: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    supports_vision: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    supports_streaming: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true")
+    price_in_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    price_out_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
+    embedding_dim: Mapped[int | None] = mapped_column(Integer)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    """Falso por padrão: modelo sincronizado do provedor precisa ser revisado
+    antes de alguém poder usá-lo em produção."""
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    deprecated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    metadata_: Mapped[dict[str, object]] = mapped_column(
+        "metadata", JSONB, nullable=False, server_default="{}"
+    )
+
+    provider: Mapped[Provider] = relationship(back_populates="models", lazy="selectin")
 
 
 class ApiKey(Base, TimestampMixin):

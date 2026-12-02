@@ -1,4 +1,17 @@
-import type { Page, Principal, Problem, Team, Workspace } from "./types";
+import type {
+  Credential,
+  HealthCheckResult,
+  Model,
+  Page,
+  Principal,
+  Problem,
+  Provider,
+  ProviderImpact,
+  ProviderKind,
+  SyncResult,
+  Team,
+  Workspace,
+} from "./types";
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -82,4 +95,78 @@ export const api = {
     request<Page<Team>>(`/v1/teams${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   createTeam: (payload: { slug: string; name: string; description?: string }) =>
     request<Team>("/v1/teams", { method: "POST", body: JSON.stringify(payload) }),
+
+  // ─── Credenciais: a API nunca devolve o valor de um segredo ──────────────
+  credentials: () => request<Page<Credential>>("/v1/credentials"),
+  createCredential: (payload: {
+    slug: string;
+    name: string;
+    kind?: string;
+    backend: string;
+    ref: string;
+  }) =>
+    request<Credential>("/v1/credentials", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteCredential: (id: string) =>
+    request<void>(`/v1/credentials/${id}`, { method: "DELETE" }),
+
+  // ─── Provedores ─────────────────────────────────────────────────────────
+  providers: () => request<Page<Provider>>("/v1/providers"),
+  provider: (idOrSlug: string) => request<Provider>(`/v1/providers/${idOrSlug}`),
+  createProvider: (payload: {
+    slug: string;
+    kind: ProviderKind;
+    display_name: string;
+    base_url?: string | null;
+    credential_id?: string | null;
+  }) =>
+    request<Provider>("/v1/providers", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateProvider: (
+    idOrSlug: string,
+    payload: Partial<{
+      display_name: string;
+      base_url: string | null;
+      credential_id: string | null;
+      enabled: boolean;
+    }>,
+  ) =>
+    request<Provider>(`/v1/providers/${idOrSlug}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  providerHealthCheck: (idOrSlug: string) =>
+    request<HealthCheckResult>(`/v1/providers/${idOrSlug}/health-check`, {
+      method: "POST",
+    }),
+  providerSyncModels: (idOrSlug: string) =>
+    request<SyncResult>(`/v1/providers/${idOrSlug}/sync-models`, { method: "POST" }),
+  providerImpact: (idOrSlug: string) =>
+    request<ProviderImpact>(`/v1/providers/${idOrSlug}/impact`),
+
+  // ─── Modelos ────────────────────────────────────────────────────────────
+  models: (params: { provider?: string; enabled?: boolean; q?: string; limit?: number } = {}) => {
+    const search = new URLSearchParams();
+    if (params.provider) search.set("provider", params.provider);
+    if (params.enabled !== undefined) search.set("enabled", String(params.enabled));
+    if (params.q) search.set("q", params.q);
+    search.set("limit", String(params.limit ?? 200));
+    return request<Page<Model>>(`/v1/models?${search.toString()}`);
+  },
+  updateModel: (
+    id: string,
+    payload: Partial<{
+      enabled: boolean;
+      is_default: boolean;
+      price_in_per_mtok: number | null;
+      price_out_per_mtok: number | null;
+      context_window: number;
+      max_output_tokens: number;
+    }>,
+  ) =>
+    request<Model>(`/v1/models/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
 };

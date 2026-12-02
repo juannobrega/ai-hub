@@ -17,7 +17,7 @@ Documentação **do código que existe**, não do código planejado:
 | Documento previsto | Conteúdo | Chega em |
 |---|---|---|
 | `seed-demo.md` | O workspace de demonstração ([ADR-0024](../planning/05-decisoes/adr.md#adr-0024)) | F2 |
-| `testes.md` | Testes de integração com testcontainers e contrato de provedor | F1 |
+| `testes.md` | Testes de integração com testcontainers | F2 |
 | `api-reference.md` | Gerado a partir do OpenAPI (não escrito à mão) | F1 |
 | `runbooks/` | Operação: reindexar KB, provedor degradado, fila travada, restaurar backup | F5+ |
 | `observabilidade.md` | Dashboards, alertas, SLOs | F6 |

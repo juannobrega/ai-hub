@@ -37,9 +37,13 @@ const GROUPS: Group[] = [
     items: [{ href: "/execucoes", label: "Execuções", icon: entityIcons.run }],
   },
   {
-    label: "Admin",
-    items: [{ href: "/admin/times", label: "Times", icon: entityIcons.team }],
     // A seção Admin só aparece para platform/admin (design system / doc 10).
+    label: "Admin",
+    items: [
+      { href: "/admin/provedores", label: "Provedores", icon: entityIcons.provider },
+      { href: "/admin/credenciais", label: "Credenciais", icon: entityIcons.credential },
+      { href: "/admin/times", label: "Times", icon: entityIcons.team },
+    ],
   },
 ];
 

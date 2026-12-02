@@ -20,10 +20,20 @@ DEFAULT_WORKSPACE_SLUG = "default"
 
 
 async def db_session() -> AsyncIterator[AsyncSession]:
+    """Sessão do request. **Não commita no teardown** — de propósito.
+
+    O FastAPI executa o código após o `yield` *depois* de a resposta ir para o
+    cliente. Commitar ali cria uma janela de leitura-após-escrita: o cliente
+    recebe 201 e, se reler na hora, não encontra o que acabou de criar — a UI
+    fica intermitente de um jeito que quase não se reproduz localmente.
+
+    Por isso todo endpoint de escrita chama `session.commit()` explicitamente
+    como último passo. Verboso, mas o erro de commit aparece onde dá para
+    tratá-lo, e a resposta só sai depois de o dado estar durável.
+    """
     async with get_sessionmaker()() as session:
         try:
             yield session
-            await session.commit()
         except Exception:
             await session.rollback()
             raise
@@ -74,7 +84,10 @@ async def _authenticate_api_key(session: AsyncSession, raw: str) -> Principal:
         if user is not None and user.is_active:
             role = user.role
 
-    await session.execute(update(ApiKey).where(ApiKey.id == key.id).values(last_used_at=now))
+    # `last_used_at` é telemetria: vai em transação própria para não ser
+    # desfeita quando o request é só leitura (e não commita nada).
+    await _touch_api_key(key.id, now)
+
     return Principal(
         kind="api_key",
         user_id=key.user_id,
@@ -84,6 +97,12 @@ async def _authenticate_api_key(session: AsyncSession, raw: str) -> Principal:
         role=role,
         api_key_id=key.id,
     )
+
+
+async def _touch_api_key(key_id: UUID, when: datetime) -> None:
+    async with get_sessionmaker()() as telemetry:
+        await telemetry.execute(update(ApiKey).where(ApiKey.id == key_id).values(last_used_at=when))
+        await telemetry.commit()
 
 
 async def _authenticate_session(session: AsyncSession, token: str) -> Principal:

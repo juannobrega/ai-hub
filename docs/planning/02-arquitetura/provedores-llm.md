@@ -77,14 +77,22 @@ SSE (ver [API](api.md)).
 
 ### 3.1 Anthropic
 
-- SDK oficial `anthropic` (`AsyncAnthropic`).
+- SDK oficial `anthropic` (`AsyncAnthropic`), versão **2.x**.
+- **Catálogo consultável:** `client.models.list()` existe e devolve
+  identificadores e nomes — *não* devolve preço nem janela de contexto. O Hub
+  sincroniza a partir dele e deixa preço/contexto nulos até revisão manual
+  (aparecem como "—", nunca como zero).
 - Mapeamento: `system` é parâmetro separado (não é mensagem); blocos de conteúdo
   `text` / `tool_use` / `tool_result`; streaming por eventos SSE nativos.
 - **Prompt caching**: aplicar `cache_control` ao final do bloco de sistema e do
   contexto de RAG quando o prefixo for grande e estável — reduz custo e latência em
   agentes com instruções longas.
-- Modelos de referência: `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5-1`,
-  `claude-haiku-4-5-20251001`.
+- Modelos de referência para *bootstrap* (quando ainda não há chave):
+  `claude-opus-5`, `claude-sonnet-5`, `claude-fable-5-1`,
+  `claude-haiku-4-5-20251001`. **Esta lista envelhece** — na verificação de
+  2026-12-02 o catálogo do OpenRouter já listava `claude-opus-5.5`,
+  `claude-sonnet-5.5`, `claude-haiku-5.5` e `claude-fable-5.2`. Sincronize pelo
+  `models.list()` assim que houver credencial.
 - Erros tratados: `overloaded_error`, `rate_limit_error` (retry com jitter),
   `invalid_request_error` (não retentável).
 
@@ -98,8 +106,15 @@ SSE (ver [API](api.md)).
 - Permite **roteamento/fallback próprio** do OpenRouter via `extra_body`
   (`{"models": [...], "route": "fallback"}`) — usamos isso apenas quando o fallback
   configurado no agente aponta para modelos do mesmo provedor.
-- Catálogo sincronizável via `GET /api/v1/models` → popula `models` com contexto e
-  preço (ver funcionalidade 10.3).
+- **Catálogo público:** `GET /api/v1/models` responde **sem autenticação** —
+  465 modelos na verificação de 2026-12-02, com contexto, preço por token e
+  `supported_parameters` (de onde sai `supports_tools`). Dá para popular o
+  catálogo antes de existir qualquer chave.
+- **Atenção ao usar `/models` como health check:** ele responde `200` até com
+  chave inválida. A verificação de credencial usa `GET /api/v1/key`, que
+  responde `401` — confirmado por teste.
+- Preço vem **por token**; o Hub trabalha por milhão. Preço ausente vira
+  `NULL`, nunca `0`.
 
 > **Importante:** OpenRouter cobre *chat*, não *embeddings*. O provedor de embeddings
 > é configurado separadamente.
@@ -192,10 +207,25 @@ cost_usd = tokens_in/1e6 * price_in_per_mtok
 ## 6. Como adicionar um provedor
 
 1. Criar `ai_hub/providers/<nome>.py` implementando `ChatProvider` (e/ou embeddings).
-2. Registrar o `kind` no factory do registry.
-3. Inserir linha em `providers` + modelos em `models` (via UI ou seed).
-4. Escrever testes de contrato: a suíte `tests/providers/test_contract.py` roda o
-   **mesmo conjunto de casos** contra todo adapter (texto simples, tool call, streaming,
-   erro retentável, contagem de tokens).
+2. Registrar o `kind` no factory do registry (`providers/registry.py`).
+3. Registrar o provedor na UI (`Configurações → Provedores`) e sincronizar o
+   catálogo de modelos.
+4. Acrescentar um caso em `tests/providers/conftest.py::CASES`.
 
-Nenhuma outra parte do código muda — esse é o critério de aceite do design.
+A suíte `tests/providers/test_contract.py` roda o **mesmo conjunto de casos**
+contra todo adapter: texto, chamada de ferramenta, streaming de ambos,
+concordância entre `chat()` e `stream()`, contagem de tokens e classificação de
+cada código de erro. Se ela passar, o resto do sistema não precisa saber que o
+provedor existe — esse é o critério de aceite do design, e há um teste que o
+verifica automaticamente (`test_dominio_nao_importa_sdk_de_fornecedor`).
+
+### Armadilha de teste: os SDKs usam `httpx2`, não `httpx`
+
+Os SDKs da Anthropic (2.x) e da OpenAI (3.x) passaram a usar **`httpx2`**.
+Bibliotecas de mock que monkeypatcham o `httpx` — respx incluído —
+**silenciosamente não interceptam nada**: a chamada vai para a internet de
+verdade e o teste falha por motivo errado (ou "passa" gastando token).
+
+Por isso os adapters aceitam `http_client` no construtor e os testes injetam um
+`httpx2.MockTransport`. Além de tornar o teste determinístico, a costura serve
+em produção para configurar pool e proxy sem tocar no adapter.

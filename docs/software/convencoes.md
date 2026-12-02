@@ -34,8 +34,18 @@ o `detail` é texto pt-BR e pode mudar ([ADR-0020](../planning/05-decisoes/adr.m
 como `SecretStr` e o acesso é explícito (`.get_secret_value()`), o que torna o
 vazamento acidental visível na revisão.
 
-**Ferramentas.** `ruff` (lint + format, linha 100), `mypy --strict`, `pytest`.
-`make lint` e `make test`.
+**Ferramentas.** `ruff` (lint + format, linha 100, `BLE` habilitado),
+`mypy --strict`, `pytest`. `make lint` e `make test`.
+
+**Except amplo.** `except Exception` é permitido apenas onde a função é uma
+sonda ou um normalizador — e sempre com `# noqa: BLE001` seguido do motivo. A
+regra `BLE` está ligada justamente para que a exceção seja deliberada.
+
+**Testes de provedor.** Nunca chamam a rede. Os adapters aceitam `http_client`
+no construtor e os testes injetam `httpx2.MockTransport` — ver a armadilha do
+`httpx2` em [provedores de LLM §6](../planning/02-arquitetura/provedores-llm.md).
+Adicionar um provedor é acrescentar um caso em `tests/providers/conftest.py`;
+a suíte de contrato roda os mesmos testes contra todos.
 
 ## Frontend (TypeScript)
 

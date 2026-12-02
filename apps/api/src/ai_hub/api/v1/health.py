@@ -26,7 +26,7 @@ async def _check_postgres() -> tuple[bool, str | None]:
         async with get_sessionmaker()() as session:
             await session.execute(text("select 1"))
         return True, None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - sonda relata a falha, não a propaga
         return False, str(exc)[:200]
 
 

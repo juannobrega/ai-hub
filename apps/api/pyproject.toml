@@ -20,6 +20,10 @@ dependencies = [
     "httpx>=0.28",
     "structlog>=24.4",
     "typer>=0.15",
+    # SDKs dos provedores. Ficam confinados aos adapters em providers/:
+    # nenhum módulo de domínio os importa (ADR-0003).
+    "anthropic>=2.0,<3",
+    "openai>=3.0,<4",
 ]
 
 [project.optional-dependencies]
@@ -29,6 +33,7 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "asgi-lifespan>=2.1",
+    "respx>=0.22",
 ]
 
 [project.scripts]
@@ -47,7 +52,7 @@ target-version = "py313"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF"]
+select = ["E", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "BLE"]
 ignore = ["A003"]
 
 [tool.mypy]

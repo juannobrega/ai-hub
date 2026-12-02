@@ -141,6 +141,39 @@ linha** em vez de legível.
 - Imagens `prod` constroem, sobem, respondem `/healthz` e `/readyz`, rodam como
   usuário sem privilégio e **emitem log em JSON**.
 
+### 2026-12-02 — camada de provedores (F1, parcial)
+
+- **Suíte de contrato: 33 testes, 0,37 s, sem rede.** Os mesmos casos rodam
+  contra Anthropic e OpenRouter: texto, chamada de ferramenta, streaming de
+  ambos, concordância entre `chat()` e `stream()`, contagem de tokens e os sete
+  códigos de erro com sua classificação de "retentável".
+- **Catálogo do OpenRouter sincronizado de verdade:** 465 modelos de chat, com
+  preço convertido de por-token para por-Mtok, detecção de ferramentas e visão.
+  O endpoint é público, então isso funciona **antes** de existir qualquer chave.
+- **28 verificações de API** no fluxo de provedores: credencial por referência,
+  provedor global, sincronização idempotente, health check, habilitar modelo,
+  dialog de impacto e as recusas (409 ao habilitar modelo de provedor
+  desabilitado, 409 ao remover credencial em uso).
+- Migração `0002` aplica, e `alembic check` não detecta divergência.
+- Um teste verifica automaticamente o critério de aceite da ADR-0003: nenhum
+  módulo fora dos adapters importa SDK de fornecedor.
+
+### Descobertas da camada de provedores
+
+1. **Os SDKs usam `httpx2`, não `httpx`.** respx e qualquer mock que
+   monkeypatche o `httpx` não interceptam — e não falham: a chamada vai para a
+   internet. Os adapters passaram a aceitar `http_client`, e os testes injetam
+   `httpx2.MockTransport`.
+2. **`GET /models` do OpenRouter responde 200 com chave inválida.** Usá-lo como
+   health check daria falso positivo. A verificação usa `GET /key`, que
+   responde 401 — confirmado por teste contra o serviço real.
+3. **A Anthropic tem `models.list()`**, então o catálogo vem do provedor em vez
+   de lista estática. A lista de bootstrap já estava desatualizada: o catálogo
+   do OpenRouter lista famílias mais novas (`claude-opus-5.5`, `sonnet-5.5`,
+   `haiku-5.5`, `fable-5.2`) do que a escrita à mão.
+4. **`anthropic` 2.x e `openai` 3.x** — majors bem à frente dos pisos que eu
+   havia posto no `pyproject`. Pisos ajustados para as majors verificadas.
+
 ### Quatro bugs que a execução revelou
 
 Ficam registrados porque nenhum deles apareceria em revisão de código:
@@ -161,6 +194,12 @@ Ficam registrados porque nenhum deles apareceria em revisão de código:
    configuração e congela o renderizador padrão. Falha silenciosa — dev parece
    correto, e o problema só aparece quando alguém tenta consultar o log em
    produção. Hoje há teste de regressão para os dois modos.
+5. **Leitura-após-escrita inconsistente.** O commit ficava no teardown da
+   dependência de sessão, que o FastAPI executa **depois** de enviar a
+   resposta. Quem recebia `201` e relia na hora podia não encontrar o que
+   acabou de criar — exatamente o que a UI faz ao invalidar a query. Hoje todo
+   endpoint de escrita commita explicitamente, e um teste cria e relê 12 vezes
+   sem pausa.
 
 ## Derrubar
 

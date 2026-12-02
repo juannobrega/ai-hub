@@ -26,7 +26,7 @@ async def ping_redis() -> tuple[bool, str | None]:
     try:
         await get_redis().ping()
         return True, None
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - sonda relata a falha, não a propaga
         return False, str(exc)[:200]
 
 

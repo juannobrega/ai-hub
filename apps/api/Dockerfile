@@ -24,13 +24,13 @@ RUN uv pip install --no-cache -r pyproject.toml
 
 # ─── Dev: hot reload, com o código montado por volume ────────────────────────
 FROM deps AS dev
-RUN uv pip install --no-cache "ruff>=0.8" "mypy>=1.14" "pytest>=8.3" \
-      "pytest-asyncio>=0.25" "asgi-lifespan>=2.1"
 ENV PYTHONPATH=/app/src
 COPY . .
-# Instalação editável: cria o console script `ai-hub` no PATH sem abrir mão do
-# hot reload (o código real vem do volume montado em /app/src).
-RUN uv pip install --no-cache --no-deps -e .
+# Instalação editável com o extra `dev`: uma única fonte de verdade para as
+# ferramentas de desenvolvimento (antes a lista estava duplicada aqui e no
+# pyproject, e divergiu). Editável mantém o hot reload, já que o código real
+# vem do volume montado em /app/src, e cria o console script `ai-hub` no PATH.
+RUN uv pip install --no-cache -e ".[dev]"
 EXPOSE 8000
 CMD ["uvicorn", "ai_hub.main:app", "--host", "0.0.0.0", "--port", "8000", \
      "--reload", "--reload-dir", "/app/src"]

@@ -67,20 +67,26 @@ assume liderança. Pendente: CI, que depende da hospedagem
 
 ---
 
-## F1 — Provedores, agentes e playground
+## F1 — Provedores, agentes e playground 🟡 **em andamento**
 
 **Objetivo:** criar um agente pela UI e conversar com ele.
 **Duração:** ~3 semanas.
 
 Entregáveis:
-- Camada `providers` com interface, adapters **Anthropic** e **OpenRouter**, registry,
-  retry/fallback e **testes de contrato compartilhados**.
-- CRUD de `providers`/`models` em `Configurações → Provedores`, global ao workspace
-  ([ADR-0011](../05-decisoes/adr.md#adr-0011)); sincronização do catálogo OpenRouter;
-  health check; dialog de impacto ao desabilitar.
-- **Anthropic e OpenRouter com chave real** — disponíveis desde
-  [D-02](../05-decisoes/decisoes-pendentes.md#d-02), o que torna o aceite verificável
-  sem mock.
+- ✅ Camada `providers` com tipos canônicos, adapters **Anthropic** e
+  **OpenRouter**, registry com cache invalidável, erros normalizados e
+  **suíte de contrato compartilhada** (33 testes, sem rede).
+- ⏳ Retry com backoff e fallback entre modelos — entra junto com o runtime.
+- ✅ CRUD de `providers`/`models` em `Configurações → Provedores`, global ao
+  workspace ([ADR-0011](../05-decisoes/adr.md#adr-0011)); sincronização de
+  catálogo (OpenRouter público, Anthropic via `models.list()`); health check que
+  valida credencial de verdade; dialog de impacto ao desabilitar; credenciais
+  por referência com indicador de "resolve/não resolve".
+- ⏳ **Chaves no `.env`** — as contas existem
+  ([D-02](../05-decisoes/decisoes-pendentes.md#d-02)), mas
+  `ANTHROPIC_API_KEY`/`OPENROUTER_API_KEY` seguem vazias. O `seed` já registra
+  os dois provedores apontando para elas; o health check hoje responde
+  `auth_failed`, com a mensagem correta.
 - **Wizard de criação em 4 passos** ([ADR-0012](../05-decisoes/adr.md#adr-0012)):
   modelo primário obrigatório, fallbacks ordenados e validados por capacidade,
   configuração explícita, publicação exigindo execução no playground.

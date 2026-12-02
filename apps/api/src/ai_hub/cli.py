@@ -6,6 +6,7 @@ ai-hub check           verifica conectividade com as dependências
 """
 
 import asyncio
+import os
 import secrets
 from typing import Annotated
 
@@ -16,7 +17,16 @@ from ai_hub.api.deps import DEFAULT_WORKSPACE_SLUG
 from ai_hub.clients.redis import close_redis, ping_redis
 from ai_hub.clients.weaviate import ping_weaviate
 from ai_hub.config import get_settings
-from ai_hub.db.models import ApiKey, Membership, Team, User, Workspace
+from ai_hub.db.models import (
+    ApiKey,
+    AuditLog,
+    Credential,
+    Membership,
+    Provider,
+    Team,
+    User,
+    Workspace,
+)
 from ai_hub.db.session import dispose_engine, get_sessionmaker
 from ai_hub.logging import configure_logging
 from ai_hub.security.api_keys import generate_api_key
@@ -86,12 +96,79 @@ def seed(
             else:
                 typer.echo(f"  usuário existente: {user.email} (senha preservada)")
 
+            # Provedores do dia 1 (ADR-0011): registrados já apontando para as
+            # variáveis padrão do .env. Ficam habilitados, mas sem modelo
+            # habilitado — o catálogo é sincronizado e revisado na UI.
+            for slug, kind, cred_slug, cred_ref, nome in (
+                ("anthropic", "anthropic", "anthropic-api-key", "ANTHROPIC_API_KEY", "Anthropic"),
+                (
+                    "openrouter",
+                    "openrouter",
+                    "openrouter-api-key",
+                    "OPENROUTER_API_KEY",
+                    "OpenRouter",
+                ),
+            ):
+                existente = (
+                    await session.execute(
+                        select(Provider).where(
+                            Provider.workspace_id == ws.id, Provider.slug == slug
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existente is not None:
+                    typer.echo(f"  provedor existente: {slug}")
+                    continue
+
+                credencial = (
+                    await session.execute(
+                        select(Credential).where(
+                            Credential.workspace_id == ws.id,
+                            Credential.slug == cred_slug,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if credencial is None:
+                    credencial = Credential(
+                        workspace_id=ws.id,
+                        slug=cred_slug,
+                        name=f"{nome} (ambiente)",
+                        kind="api_key",
+                        backend="env",
+                        ref=cred_ref,
+                    )
+                    session.add(credencial)
+                    await session.flush()
+
+                session.add(
+                    Provider(
+                        workspace_id=ws.id,
+                        slug=slug,
+                        kind=kind,
+                        display_name=nome,
+                        credential_id=credencial.id,
+                        capabilities={
+                            "chat": True,
+                            "tools": True,
+                            "vision": True,
+                            "prompt_cache": kind == "anthropic",
+                        },
+                        enabled=True,
+                    )
+                )
+                pendente = "" if os.environ.get(cred_ref) else "  (chave ainda não definida)"
+                typer.echo(f"  provedor criado: {slug} → {cred_ref}{pendente}")
+
             await session.commit()
         await dispose_engine()
 
     typer.echo("Seed:")
     asyncio.run(run())
     typer.secho("✓ seed concluído", fg=typer.colors.GREEN)
+    typer.echo(
+        "\n  Próximo passo: preencha ANTHROPIC_API_KEY / OPENROUTER_API_KEY no .env,\n"
+        "  então sincronize o catálogo em Configurações → Provedores."
+    )
 
 
 @app.command("create-api-key")
@@ -143,6 +220,44 @@ def create_api_key(
     asyncio.run(run())
 
 
+@app.command("set-password")
+def set_password(
+    email: Annotated[str, typer.Option(help="E-mail do usuário")],
+    password: Annotated[str | None, typer.Option(help="Senha; gerada se omitida")] = None,
+) -> None:
+    """Define a senha de um usuário. Serve como recuperação de acesso."""
+    configure_logging()
+    generated = password is None
+    pwd = password or secrets.token_urlsafe(16)
+
+    async def run() -> None:
+        async with get_sessionmaker()() as session:
+            user = (
+                await session.execute(select(User).where(User.email == email.strip().lower()))
+            ).scalar_one_or_none()
+            if user is None:
+                typer.secho(f"Usuário '{email}' não encontrado.", fg=typer.colors.RED)
+                raise typer.Exit(1)
+            user.password_hash = hash_password(pwd)
+            session.add(
+                AuditLog(
+                    workspace_id=user.id,  # sem workspace no contexto do CLI
+                    actor_kind="system",
+                    action="user.password_reset",
+                    resource_kind="user",
+                    resource_id=user.id,
+                )
+            )
+            await session.commit()
+            typer.secho(f"✓ senha definida para {user.email}", fg=typer.colors.GREEN)
+            if generated:
+                typer.secho(f"\n  {pwd}\n", fg=typer.colors.YELLOW, bold=True)
+                typer.echo("  Anote agora — não será exibida novamente.")
+        await dispose_engine()
+
+    asyncio.run(run())
+
+
 @app.command()
 def check() -> None:
     """Verifica conectividade com Postgres, Redis e Weaviate."""
@@ -156,7 +271,7 @@ def check() -> None:
             async with get_sessionmaker()() as session:
                 await session.execute(text("select 1"))
             typer.secho("  postgres  ok", fg=typer.colors.GREEN)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - comando de diagnóstico reporta tudo
             typer.secho(f"  postgres  falhou: {str(exc)[:120]}", fg=typer.colors.RED)
             failures += 1
 

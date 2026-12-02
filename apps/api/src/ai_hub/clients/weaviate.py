@@ -26,7 +26,7 @@ async def ping_weaviate() -> tuple[bool, str | None]:
         if resp.status_code == 200:
             return True, None
         return False, f"HTTP {resp.status_code}"
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - sonda relata a falha, não a propaga
         return False, str(exc)[:200]
 
 

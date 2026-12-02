@@ -92,7 +92,7 @@ async def create_team(payload: TeamCreate, session: Db, principal: CurrentPrinci
             after={"slug": team.slug, "name": team.name},
         )
     )
-    await session.flush()
+    await session.commit()
     return _to_out(team, 0)
 
 
@@ -130,5 +130,5 @@ async def update_team(
             after=payload.model_dump(exclude_unset=True),
         )
     )
-    await session.flush()
+    await session.commit()
     return _to_out(team, 0)
