@@ -12,6 +12,7 @@ import { AgentsPage } from './pages/AgentsPage'
 import { CreateAgentPage } from './pages/CreateAgentPage'
 import { CredentialsPage } from './pages/CredentialsPage'
 import { HomePage } from './pages/HomePage'
+import { MonitoringPage } from './pages/MonitoringPage'
 import { PhasePage } from './pages/PhasePage'
 import { ProvidersPage } from './pages/ProvidersPage'
 import { TeamsPage } from './pages/TeamsPage'
@@ -97,6 +98,7 @@ export function App() {
                     />
                   }
                 />
+                <Route path="/monitoramento" element={<MonitoringPage />} />
                 <Route path="/config/provedores" element={<ProvidersPage />} />
                 <Route path="/config/credenciais" element={<CredentialsPage />} />
                 <Route path="/config/times" element={<TeamsPage />} />

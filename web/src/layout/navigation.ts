@@ -4,6 +4,7 @@ import {
   CredentialIcon,
   HomeIcon,
   KnowledgeIcon,
+  MetricsIcon,
   ProviderIcon,
   RoutineIcon,
   RunIcon,
@@ -42,7 +43,10 @@ export const NAVIGATION: NavGroupSpec[] = [
   {
     id: 'operacao',
     label: 'Operação',
-    items: [{ to: '/execucoes', label: 'Execuções', Icon: RunIcon }],
+    items: [
+      { to: '/monitoramento', label: 'Monitoramento', Icon: MetricsIcon },
+      { to: '/execucoes', label: 'Execuções', Icon: RunIcon },
+    ],
   },
   {
     id: 'config',

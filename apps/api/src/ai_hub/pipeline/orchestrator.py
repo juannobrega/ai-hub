@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ai_hub.db.models import AgentPipeline, PipelineStep
 from ai_hub.domain.ids import uuid7
 from ai_hub.logging import get_logger
+from ai_hub.pipeline.baseline import load_baseline
 from ai_hub.pipeline.contracts import (
     STEP_LABELS,
     STEP_ORDER,
@@ -76,21 +77,35 @@ async def create_pipeline(
     created_by: UUID | None,
     max_cost_usd: Decimal = Decimal("1.00"),
     preferences: dict[str, Any] | None = None,
+    enhance_agent_id: UUID | None = None,
 ) -> AgentPipeline:
     """Cria o pipeline com todas as etapas em `pending`.
 
     As etapas são criadas de uma vez para que a interface possa mostrar o
     caminho inteiro desde o início — barra de progresso que descobre os
     passos conforme avança não informa quanto falta.
+
+    Com `enhance_agent_id`, o pipeline evolui um agente existente em vez de
+    criar outro: `agent_id` já nasce preenchido, de modo que a materialização
+    grava uma **versão nova** no mesmo agente, e o baseline entra nas
+    preferências para que as etapas preservem o que ele já fazia.
     """
+    preferencias = dict(preferences or {})
+    if enhance_agent_id is not None:
+        base = await load_baseline(session, enhance_agent_id)
+        if base is None:
+            raise ValueError("agente a evoluir não tem versão para servir de base")
+        preferencias["baseline"] = base
+
     pipeline = AgentPipeline(
         id=uuid7(),
         workspace_id=workspace_id,
         description=description,
-        preferences=preferences or {},
+        preferences=preferencias,
         status="queued",
         created_by=created_by,
         max_cost_usd=max_cost_usd,
+        agent_id=enhance_agent_id,
     )
     session.add(pipeline)
     await session.flush()

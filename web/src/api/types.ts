@@ -322,3 +322,80 @@ export interface AgentTimeline {
   /** Da mais recente para a mais antiga. */
   entries: TimelineEntry[]
 }
+
+// ─── Monitoramento ──────────────────────────────────────────────────────────
+//
+// `cost_usd` nulo significa "não sei", não "foi de graça": o custo fica sem
+// apurar quando algum modelo usado não tem preço configurado. Por isso cada
+// agregado traz também quantos ficaram de fora da conta.
+
+export interface Totals {
+  runs: number
+  cost_usd: number | string | null
+  runs_without_cost: number
+  tokens_in: number
+  tokens_out: number
+  errors: number
+  fallback_runs: number
+  p50_ms: number | null
+  p95_ms: number | null
+}
+
+export interface CostPoint {
+  day: string
+  runs: number
+  cost_usd: number | string | null
+  errors: number
+}
+
+export interface AgentCost {
+  agent_id: string
+  slug: string
+  name: string
+  runs: number
+  cost_usd: number | string | null
+  runs_without_cost: number
+  errors: number
+  avg_ms: number | null
+}
+
+export interface ModelCost {
+  model_ref: string
+  provider: string
+  calls: number
+  tokens_in: number
+  tokens_out: number
+  cost_usd: number | string | null
+  calls_without_cost: number
+  errors: number
+}
+
+export interface TriggerCost {
+  source: string
+  runs: number
+  cost_usd: number | string | null
+}
+
+export interface MetricsOverview {
+  window: string
+  days: number
+  since: string
+  totals: Totals
+  series: CostPoint[]
+  by_agent: AgentCost[]
+  by_model: ModelCost[]
+  by_trigger: TriggerCost[]
+}
+
+export interface SimilarAgent {
+  id: string
+  slug: string
+  name: string
+  description: string
+  lifecycle: string
+  /** Sinal fraco nesta escala de catálogo — leia junto de `matched_terms`. */
+  similarity: number
+  matched_terms: string[]
+  capabilities: string[]
+  model_ref: string | null
+}

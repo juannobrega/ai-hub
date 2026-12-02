@@ -13,8 +13,10 @@ descreva um diff que já temos é gastar dinheiro para introduzir erro.
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -55,12 +57,83 @@ def _normalizar(texto: str) -> list[str]:
     return [p for p in palavras if p not in _VAZIAS and len(p) > 1]
 
 
-def _semelhanca(a: str, b: str) -> float:
-    """Jaccard sobre palavras significativas. Entre 0 e 1."""
+def similarity(a: str, b: str) -> float:
+    """Jaccard sobre palavras significativas. Entre 0 e 1.
+
+    Exportada porque a mesma pergunta aparece em dois lugares: "estas duas
+    capacidades são a mesma reescrita?" e "este pedido já é atendido por um
+    agente que existe?".
+    """
     ta, tb = set(_normalizar(a)), set(_normalizar(b))
     if not ta or not tb:
         return 1.0 if ta == tb else 0.0
     return len(ta & tb) / len(ta | tb)
+
+
+def build_idf(documentos: Sequence[str]) -> dict[str, float]:
+    """Peso de cada palavra, pelo inverso de quantos documentos a contêm.
+
+    Sem isto, "agente" vale o mesmo que "cobol" ao comparar um pedido com o
+    catálogo — e como todo agente corporativo fala de "agente", "usuário" e
+    "valor", o ruído sobe junto com o sinal. Medido no catálogo real, o caso
+    relevante dava 0.308 e o irrelevante 0.20: separados por uma margem fina
+    demais para confiar, e que virava empate só reescrevendo o pedido.
+
+    Com o peso, palavra que aparece em todo agente vale ~0 e palavra de
+    domínio carrega a comparação.
+    """
+    total = len(documentos)
+    if total == 0:
+        return {}
+    frequencia: dict[str, int] = {}
+    for doc in documentos:
+        for palavra in set(_normalizar(doc)):
+            frequencia[palavra] = frequencia.get(palavra, 0) + 1
+    # +1 no numerador e no denominador: evita divisão por zero e impede que
+    # uma palavra presente em todos os documentos chegue a peso exatamente 0,
+    # o que apagaria pedidos inteiros de catálogo pequeno.
+    return {palavra: math.log((total + 1) / (df + 1)) + 0.01 for palavra, df in frequencia.items()}
+
+
+def coverage(pedido: str, documento: str, idf: dict[str, float] | None = None) -> float:
+    """Quanto do *pedido* já está coberto pelo *documento*. Entre 0 e 1.
+
+    Jaccard não serve para esta pergunta. Ele divide pela união, então um
+    pedido de 13 palavras comparado a um agente com 7 capacidades afunda por
+    diferença de tamanho, não por diferença de assunto: no catálogo real, o
+    agente certo deu 0.10 de Jaccard e o errado 0.03 — separados, mas rentes
+    ao chão e sem limiar utilizável entre eles.
+
+    Com `idf` (de `build_idf` sobre o catálogo), cada palavra do pedido pesa
+    pela raridade. Sem ele, todas pesam igual — serve para comparar dois
+    textos soltos, fora do contexto de um catálogo.
+    """
+    tp, td = set(_normalizar(pedido)), set(_normalizar(documento))
+    if not tp:
+        return 0.0
+    if idf is None:
+        return len(tp & td) / len(tp)
+    # Palavra que o catálogo nunca viu é rara por definição: recebe o maior
+    # peso observado, e não zero, que a faria desaparecer da conta.
+    padrao = max(idf.values(), default=1.0)
+    peso = {p: idf.get(p, padrao) for p in tp}
+    denominador = sum(peso.values())
+    if denominador == 0:
+        return 0.0
+    return sum(peso[p] for p in tp & td) / denominador
+
+
+def matched_terms(pedido: str, documento: str, idf: dict[str, float], limite: int = 5) -> list[str]:
+    """As palavras compartilhadas que mais pesaram, da mais rara para a menos.
+
+    Existe porque a pontuação sozinha não é confiável nesta escala de
+    catálogo, e mostrar o *porquê* resolve o que o número não resolve: ver
+    "cobol, mainframe" e ver "valor, total" leva um segundo para distinguir,
+    e nenhum limiar faz essa distinção sozinho.
+    """
+    comuns = set(_normalizar(pedido)) & set(_normalizar(documento))
+    padrao = max(idf.values(), default=1.0)
+    return sorted(comuns, key=lambda w: idf.get(w, padrao), reverse=True)[:limite]
 
 
 def _parear(antes: list[str], depois: list[str]) -> tuple[list[str], list[str], list[str]]:
@@ -78,8 +151,8 @@ def _parear(antes: list[str], depois: list[str]) -> tuple[list[str], list[str], 
         if nova in restantes:
             restantes.remove(nova)
             continue
-        parecida = max(restantes, key=lambda v: _semelhanca(v, nova), default=None)
-        if parecida is not None and _semelhanca(parecida, nova) >= _LIMIAR_SEMELHANCA:
+        parecida = max(restantes, key=lambda v: similarity(v, nova), default=None)
+        if parecida is not None and similarity(parecida, nova) >= _LIMIAR_SEMELHANCA:
             restantes.remove(parecida)
             reescritas.append(nova)
         else:

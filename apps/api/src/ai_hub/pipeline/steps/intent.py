@@ -4,6 +4,7 @@ Converte a descrição em linguagem natural numa representação estruturada.
 As etapas seguintes não devem depender de texto ambíguo.
 """
 
+from ai_hub.pipeline.baseline import apply_to, baseline_of
 from ai_hub.pipeline.contracts import IntentArtifact, StepName
 from ai_hub.pipeline.llm import StepLLMError, structured_call
 from ai_hub.pipeline.steps.base import StepContext, StepFailedError, StepOutcome
@@ -25,13 +26,20 @@ class IntentStep:
     name = StepName.INTENT
 
     async def run(self, ctx: StepContext) -> StepOutcome:
+        pedido = f"Pedido do usuário:\n\n{ctx.pipeline.description}"
+        base = baseline_of(ctx.pipeline)
+        if base:
+            import json as _json
+
+            pedido += "\n\nagente_atual:\n" + _json.dumps(base, ensure_ascii=False, indent=2)
+
         try:
             resultado = await structured_call(
                 ctx.session,
                 model=ctx.worker_model,
                 output_type=IntentArtifact,
-                system=SYSTEM,
-                user=f"Pedido do usuário:\n\n{ctx.pipeline.description}",
+                system=apply_to(SYSTEM, ctx.pipeline),
+                user=pedido,
             )
         except StepLLMError as exc:
             raise StepFailedError(str(exc)) from exc

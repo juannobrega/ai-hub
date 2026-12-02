@@ -1,11 +1,12 @@
-import { useCallback, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, api, errorMessage } from '../api/client'
 import { lista, numero, objeto, streamSSE, texto } from '../api/sse'
-import type { OpenQuestion, Pipeline } from '../api/types'
+import type { Agent, AgentTimeline, OpenQuestion, Pipeline, SimilarAgent } from '../api/types'
 import { BlueprintView } from '../agents/BlueprintView'
 import { PipelineProgress } from '../agents/PipelineProgress'
 import { PipelineQuestions } from '../agents/PipelineQuestions'
+import { EvolveTarget, SimilarAgents } from '../agents/SimilarAgents'
 import { initialSteps } from '../agents/steps'
 import { Button } from '../components/Button'
 import { Field } from '../components/Field'
@@ -30,12 +31,69 @@ const EXEMPLOS = [
 export function CreateAgentPage() {
   const navigate = useNavigate()
   const toast = useToast()
+  const [params] = useSearchParams()
   const [descricao, setDescricao] = useState('')
   const [teto, setTeto] = useState(1)
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [rodando, setRodando] = useState(false)
   const [respondendo, setRespondendo] = useState(false)
+  const [parecidos, setParecidos] = useState<SimilarAgent[]>([])
+  const [alvo, setAlvo] = useState<SimilarAgent | null>(null)
   const abort = useRef<AbortController | null>(null)
+
+  // `?evoluir=slug` entra pelo card do catálogo e pela página do agente.
+  // Busca o agente pelo identificador, não por semelhança: aqui já se sabe
+  // qual é, e as capacidades vêm da linha do tempo da versão corrente.
+  const evoluir = params.get('evoluir')
+  useEffect(() => {
+    if (!evoluir || alvo) return
+    let cancelado = false
+    void Promise.all([
+      api<Agent>(`/v1/agents/${evoluir}`),
+      api<AgentTimeline>(`/v1/agents/${evoluir}/timeline`),
+    ])
+      .then(([agente, linha]) => {
+        if (cancelado) return
+        const atual = linha.entries.find((e) => e.is_current) ?? linha.entries[0]
+        setAlvo({
+          id: agente.id,
+          slug: agente.slug,
+          name: agente.name,
+          description: agente.description,
+          lifecycle: agente.lifecycle,
+          similarity: 1,
+          matched_terms: [],
+          capabilities: atual?.capabilities ?? [],
+          model_ref: agente.model_ref,
+        })
+      })
+      .catch(() => {
+        if (!cancelado) toast.show(`Agente “${evoluir}” não encontrado.`, 'error')
+      })
+    return () => {
+      cancelado = true
+    }
+  }, [evoluir, alvo, toast])
+
+  /** Procura agentes parecidos enquanto a pessoa escreve.
+   *
+   *  Com atraso, e só a partir de 25 caracteres: consultar a cada tecla
+   *  gastaria consulta à toa e mostraria sugestões sobre meia frase, que
+   *  mudam de lugar enquanto a pessoa ainda está pensando. */
+  useEffect(() => {
+    if (alvo || descricao.trim().length < 25) {
+      setParecidos([])
+      return
+    }
+    const timer = setTimeout(() => {
+      void api<SimilarAgent[]>(
+        `/v1/agents/similar?description=${encodeURIComponent(descricao.trim())}`,
+      )
+        .then(setParecidos)
+        .catch(() => setParecidos([]))
+    }, 600)
+    return () => clearTimeout(timer)
+  }, [descricao, alvo])
 
   /** Consome o SSE e vai aplicando os eventos no estado local.
    *
@@ -122,7 +180,11 @@ export function CreateAgentPage() {
     try {
       const criado = await api<Pipeline>('/v1/agent-creations', {
         method: 'POST',
-        json: { description: descricao.trim(), max_cost_usd: teto },
+        json: {
+          description: descricao.trim(),
+          max_cost_usd: teto,
+          enhance_agent_id: alvo?.id ?? null,
+        },
       })
       setPipeline({ ...criado, steps: criado.steps.length ? criado.steps : initialSteps() })
       void acompanhar(criado.id)
@@ -156,11 +218,16 @@ export function CreateAgentPage() {
 
   return (
     <SectionPage
-      title="Criar agente"
-      description="Descreva o que o agente deve fazer. A plataforma interpreta, projeta, escolhe o modelo, gera as instruções, testa o comportamento e publica."
+      title={alvo ? 'Evoluir agente' : 'Criar agente'}
+      description={
+        alvo
+          ? 'Descreva a capacidade nova. A plataforma projeta a versão seguinte somando ao que o agente já faz, testa e deixa o registro na linha do tempo.'
+          : 'Descreva o que o agente deve fazer. A plataforma interpreta, projeta, escolhe o modelo, gera as instruções, testa o comportamento e publica.'
+      }
     >
       {pipeline === null ? (
         <div className={styles.form}>
+          {alvo ? <EvolveTarget agent={alvo} onCancel={() => setAlvo(null)} /> : null}
           <p className={styles.hint}>
             Escreva como explicaria para um colega: o que o agente precisa resolver, para
             quem, e o que ele deve devolver. Quanto mais concreto, menos o sistema
@@ -193,6 +260,8 @@ export function CreateAgentPage() {
             {curta && descricao.length > 0 ? ' — pelo menos 15' : ''}
           </div>
 
+          <SimilarAgents agents={parecidos} onEvolve={setAlvo} />
+
           <div className={styles.row}>
             <div className={styles.budget}>
               <Field
@@ -208,7 +277,7 @@ export function CreateAgentPage() {
             </div>
             <div className={styles.grow} />
             <Button variant="primary" disabled={curta} onClick={criar}>
-              Criar agente
+              {alvo ? `Evoluir ${alvo.name}` : 'Criar agente'}
             </Button>
           </div>
         </div>

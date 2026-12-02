@@ -141,3 +141,9 @@ export const LogoutIcon = (p: IconProps) => (
     <path d="M9 12h12m-3-3 3 3-3 3" />
   </Svg>
 )
+
+export const MetricsIcon = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+  </Svg>
+)

@@ -6,7 +6,15 @@ pipeline de otimização, que repete as capacidades palavra por palavra, e a
 evolução, que as regenera reescritas.
 """
 
-from ai_hub.domain.changelog import Diff, Snapshot, diff, summarize
+from ai_hub.domain.changelog import (
+    Diff,
+    Snapshot,
+    build_idf,
+    coverage,
+    diff,
+    matched_terms,
+    summarize,
+)
 
 CONSULTOR_V1 = (
     "Responder dúvidas técnicas sobre a linguagem COBOL "
@@ -162,3 +170,138 @@ class TestResumo:
 
 def test_diff_default_e_vazio() -> None:
     assert Diff().empty
+
+
+class TestCobertura:
+    """`coverage` responde outra pergunta que `similarity`: quanto de um
+    pedido novo já é atendido por um agente que existe.
+
+    O catálogo abaixo reproduz o do banco de desenvolvimento, com os seis
+    agentes, porque foi nele que tudo isto foi medido — e porque o peso por
+    raridade depende do catálogo inteiro. Um catálogo de teste menor daria
+    outros números e validaria outra coisa.
+    """
+
+    CONSULTOR = (
+        "Consultor COBOL Mainframe Agente consultor especializado em COBOL e "
+        "ambientes mainframe JCL CICS DB2 VSAM IMS z/OS que esclarece dúvidas "
+        "técnicas revisa trechos de código e apoia decisões de arquitetura"
+    )
+    GERADOR = (
+        "Gerador COBOL Mainframe traduz descrições de requisitos de negócio em "
+        "linguagem natural para código COBOL aderente às convenções de "
+        "ambientes mainframe dialeto IBM Enterprise COBOL"
+    )
+    VIAGEM_1 = (
+        "Planejador de Viagens Corporativas Agente que monta roteiros de viagem "
+        "corporativa dentro do limite de diária da empresa calcula o custo total "
+        "estimado e informa quantos dias faltam para o embarque"
+    )
+    VIAGEM_2 = (
+        "Viagem Corporativa Agente que organiza viagens a trabalho conferindo o "
+        "valor total contra a política de diárias da empresa"
+    )
+    VIAGEM_3 = "Planejador de Viagem Agente que sugere roteiro e calcula o custo total da viagem"
+    RH = (
+        "Assistente de Pessoas Agente que responde perguntas de colaboradores "
+        "sobre política de férias benefícios e reembolso"
+    )
+
+    CATALOGO = (CONSULTOR, GERADOR, VIAGEM_1, VIAGEM_2, VIAGEM_3, RH)
+
+    PEDIDO_CONSULTORIA = (
+        "Quero um agente que tire dúvidas de COBOL e revise código de mainframe, "
+        "explicando decisões de arquitetura em JCL e DB2"
+    )
+    PEDIDO_NOTA_FISCAL = "Agente que resume notas fiscais eletrônicas e extrai o valor total"
+    LIMIAR = 0.12
+    """O mesmo de `agents.LIMIAR_PARECIDO`."""
+
+    def _idf(self) -> dict[str, float]:
+        return build_idf(list(self.CATALOGO))
+
+    def test_pedido_casa_com_o_agente_do_mesmo_dominio(self) -> None:
+        assert coverage(self.PEDIDO_CONSULTORIA, self.CONSULTOR, self._idf()) > 0.4
+
+    def test_pega_o_caso_dificil_gerador_versus_consultor(self) -> None:
+        """O caso que motivou o endpoint: pedir um consultor de COBOL quando
+        existe um gerador de COBOL. Só o domínio se sobrepõe — suficiente para
+        merecer um aviso, insuficiente para parecer coberto."""
+        grau = coverage(self.PEDIDO_CONSULTORIA, self.GERADOR, self._idf())
+        assert self.LIMIAR <= grau < 0.4
+
+    def test_ignora_pedido_sem_relacao_nenhuma(self) -> None:
+        idf = self._idf()
+        pedido = "Agente de telemetria que correlaciona traces de kubernetes e istio"
+        for documento in self.CATALOGO:
+            assert coverage(pedido, documento, idf) < self.LIMIAR
+
+    def test_coincidencia_lexica_pode_pontuar_acima_do_caso_dificil(self) -> None:
+        """O limite conhecido do método, fixado em teste para não ser
+        redescoberto: "valor total" aparece tanto num pedido de nota fiscal
+        quanto num agente de viagem, e a coincidência pontua **acima** do
+        caso relevante mais difícil. Com seis documentos o IDF não tem
+        amostra para saber que "valor" é genérico e "cobol" não.
+
+        Nenhum limiar separa os dois. Por isso a resposta carrega
+        `matched_terms`, e por isso o endpoint avisa em vez de decidir."""
+        idf = self._idf()
+        coincidencia = coverage(self.PEDIDO_NOTA_FISCAL, self.VIAGEM_2, idf)
+        dificil = coverage(self.PEDIDO_CONSULTORIA, self.GERADOR, idf)
+        assert coincidencia > dificil
+
+    def test_termos_casados_distinguem_o_que_o_numero_nao_distingue(self) -> None:
+        idf = self._idf()
+        dominio = matched_terms(self.PEDIDO_CONSULTORIA, self.GERADOR, idf)
+        assert "cobol" in dominio and "mainframe" in dominio
+
+        incidental = matched_terms(self.PEDIDO_NOTA_FISCAL, self.VIAGEM_2, idf)
+        assert set(incidental) <= {"valor", "total", "agente"}
+
+    def test_termos_casados_vem_do_mais_raro_para_o_menos(self) -> None:
+        idf = self._idf()
+        termos = matched_terms(self.PEDIDO_CONSULTORIA, self.CONSULTOR, idf)
+        pesos = [idf.get(t, 99.0) for t in termos]
+        assert pesos == sorted(pesos, reverse=True)
+
+    def test_peso_por_raridade_derruba_ruido_generico(self) -> None:
+        """ "agente" está nos seis documentos do catálogo, então não distingue
+        nada. Sem peso ele responde por 1/5 da pontuação de um pedido que não
+        tem mais nada em comum; com peso, quase desaparece."""
+        pedido = "Agente de telemetria kubernetes istio prometheus"
+        idf = self._idf()
+        sem_peso = max(coverage(pedido, d) for d in self.CATALOGO)
+        com_peso = max(coverage(pedido, d, idf) for d in self.CATALOGO)
+        assert sem_peso >= 0.2
+        assert com_peso < sem_peso / 4
+
+    def test_resiste_a_reescrita_do_pedido(self) -> None:
+        """A fragilidade que derrubou a primeira calibragem: a mesma intenção
+        escrita de outro jeito não pode atravessar o limiar."""
+        idf = self._idf()
+        for pedido in (
+            self.PEDIDO_CONSULTORIA,
+            "Preciso de alguém para esclarecer questões de COBOL e revisar programas de mainframe",
+            "Agente consultivo de mainframe para revisar JCL e tirar dúvidas de DB2",
+        ):
+            assert coverage(pedido, self.CONSULTOR, idf) >= self.LIMIAR
+
+    def test_palavra_inedita_conta_como_rara(self) -> None:
+        """Palavra que o catálogo nunca viu vale o maior peso observado, não
+        zero — zerá-la faria um pedido inteiramente novo parecer coberto."""
+        idf = self._idf()
+        assert coverage("telemetria kubernetes istio prometheus", self.VIAGEM_1, idf) < 0.05
+
+    def test_nao_e_simetrico(self) -> None:
+        """Diferente de Jaccard: o agente cobre o pedido, não o contrário."""
+        a = coverage(self.PEDIDO_CONSULTORIA, self.CONSULTOR)
+        b = coverage(self.CONSULTOR, self.PEDIDO_CONSULTORIA)
+        assert a != b
+
+    def test_pedido_vazio_nao_casa_com_nada(self) -> None:
+        assert coverage("", self.CONSULTOR) == 0.0
+        assert coverage("de o a para", self.CONSULTOR) == 0.0
+
+    def test_catalogo_vazio_nao_quebra(self) -> None:
+        assert build_idf([]) == {}
+        assert 0.0 <= coverage(self.PEDIDO_CONSULTORIA, self.CONSULTOR, {}) <= 1.0

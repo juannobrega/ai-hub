@@ -32,14 +32,22 @@ from ai_hub.api.v1.schemas import (
     InvokeResponse,
     Page,
     PublishRequest,
+    SimilarAgent,
     TimelineEntry,
     VersionDiffOut,
 )
 from ai_hub.db.models import Agent, AgentVersion, AuditLog, Model, Run, Team
 from ai_hub.db.session import get_sessionmaker
-from ai_hub.domain.changelog import Snapshot, diff, summarize
+from ai_hub.domain.changelog import (
+    Snapshot,
+    build_idf,
+    coverage,
+    diff,
+    matched_terms,
+    summarize,
+)
 from ai_hub.logging import get_logger
-from ai_hub.pipeline.materialize import snapshot_of
+from ai_hub.pipeline.materialize import capabilities_of, snapshot_of
 from ai_hub.providers.base import Message
 from ai_hub.runtime.agent import AgentRunner, load_version
 from ai_hub.runtime.events import RunEvent, RunFailed, RunFinished
@@ -47,6 +55,34 @@ from ai_hub.runtime.tools import NATIVE_TOOLS
 from ai_hub.runtime.tracing import RunRecorder
 
 router = APIRouter(prefix="/agents", tags=["agentes"])
+
+LIMIAR_PARECIDO = 0.12
+"""Fração ponderada do pedido que o agente já cobre para ele valer um aviso.
+
+**O limiar sozinho não é confiável, e isso é por desenho.** Medido no
+catálogo real, com peso por raridade:
+
+| pedido                                   | agente        | grau  |
+|------------------------------------------|---------------|-------|
+| consultoria COBOL → o próprio consultor   | relevante     | 0.642 |
+| consultoria COBOL → o gerador de COBOL    | relevante     | 0.194 |
+| notas fiscais → um planejador de viagens  | coincidência  | 0.240 |
+| políticas de RH → qualquer um             | irrelevante   | 0.025 |
+
+Repare na terceira linha: ela fica **acima** da segunda. "valor total"
+aparece tanto num pedido de nota fiscal quanto num agente de viagem, e com
+seis documentos o IDF não tem amostra para saber que "valor" é genérico e
+"cobol" não. Nenhum limiar separa esses dois casos com saco de palavras
+nesta escala.
+
+A saída não foi calibrar mais, foi parar de depender do número: a resposta
+traz `matched_terms`, e ver "cobol, mainframe" ao lado de um agente é
+diferente de ver "valor, total" num piscar de olhos. O limiar baixo serve só
+para cortar o lixo evidente; quem decide é quem lê.
+
+Quando houver busca semântica (o Weaviate já está no compose), esta função
+vira uma chamada de embedding e o problema desaparece — é a evolução
+natural, não uma reescrita."""
 log = get_logger(__name__)
 
 
@@ -245,6 +281,81 @@ async def list_agents(
     return Page[AgentOut](
         data=[await _to_out(session, a, uso.get(a.id)) for a in agentes], total=int(total)
     )
+
+
+@router.get(
+    "/similar",
+    response_model=list[SimilarAgent],
+    summary="Agentes parecidos com um pedido",
+)
+async def similar(
+    session: Db,
+    principal: CurrentPrincipal,
+    description: str = Query(min_length=10, max_length=4000),
+    limit: int = Query(default=3, ge=1, le=10),
+) -> list[SimilarAgent]:
+    """Antes de criar o segundo agente do mesmo domínio, mostra o primeiro.
+
+    Existe por um caso concreto: um agente gerador de COBOL e, depois, um
+    agente consultor de COBOL. São dois agentes legítimos — têm contratos de
+    saída diferentes, código num, parecer no outro — mas o conhecimento de
+    domínio ficou duplicado em dois prompts que agora divergem sozinhos.
+
+    O endpoint **não decide**. Ele mostra o que já existe e deixa a escolha
+    com quem pede: evoluir o agente existente, ou criar outro sabendo que a
+    sobreposição é essa. Decidir por conta própria fundiria agentes que
+    deveriam ser separados.
+
+    A medida é sobreposição de palavras significativas entre a descrição
+    pedida e a descrição somada às capacidades do agente. É grosseira de
+    propósito: serve para chamar atenção, não para concluir.
+    """
+    agentes = list(
+        (
+            await session.execute(
+                select(Agent).where(
+                    Agent.workspace_id == principal.workspace_id,
+                    Agent.archived_at.is_(None),
+                )
+            )
+        ).scalars()
+    )
+
+    # Monta o texto de cada agente primeiro: o peso das palavras depende do
+    # catálogo inteiro, não de um agente por vez.
+    perfis: list[tuple[Agent, AgentVersion | None, tuple[str, ...], str]] = []
+    for agente in agentes:
+        version_id = agente.current_version_id or agente.draft_version_id
+        versao = await session.get(AgentVersion, version_id) if version_id else None
+        capacidades = capabilities_of(versao.blueprint) if versao else ()
+        perfis.append(
+            (agente, versao, capacidades, " ".join([agente.name, agente.description, *capacidades]))
+        )
+
+    idf = build_idf([texto for _, _, _, texto in perfis])
+
+    achados: list[SimilarAgent] = []
+    for agente, versao, capacidades, texto in perfis:
+        grau = coverage(description, texto, idf)
+        if grau < LIMIAR_PARECIDO:
+            continue
+        modelo = await session.get(Model, versao.model_id) if versao else None
+        achados.append(
+            SimilarAgent(
+                id=agente.id,
+                slug=agente.slug,
+                name=agente.name,
+                description=agente.description,
+                lifecycle=agente.lifecycle,
+                similarity=round(grau, 3),
+                matched_terms=matched_terms(description, texto, idf),
+                capabilities=list(capacidades),
+                model_ref=modelo.model_ref if modelo else None,
+            )
+        )
+
+    achados.sort(key=lambda a: a.similarity, reverse=True)
+    return achados[:limit]
 
 
 @router.post(

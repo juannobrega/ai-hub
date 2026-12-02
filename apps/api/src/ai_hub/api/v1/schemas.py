@@ -1,6 +1,6 @@
 """Schemas de entrada e saída da API v1."""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -609,6 +609,31 @@ class AgentCreationRequest(BaseModel):
     """Teto do processo de criação, separado do teto do agente: são dezenas de
     chamadas de LLM (ADR-0028)."""
     preferences: dict[str, object] = Field(default_factory=dict)
+    enhance_agent_id: UUID | None = None
+    """Quando preenchido, o pipeline evolui este agente: grava uma versão
+    nova nele em vez de criar outro agente, preservando as capacidades que
+    ele já tem."""
+
+
+class SimilarAgent(BaseModel):
+    """Agente parecido com o que está sendo pedido."""
+
+    id: UUID
+    slug: str
+    name: str
+    description: str
+    lifecycle: str
+    similarity: float
+    """0 a 1, por sobreposição de palavras ponderada pela raridade.
+
+    É um sinal fraco nesta escala de catálogo — leia junto de
+    `matched_terms`, que mostra em cima de quê a pontuação foi feita."""
+    matched_terms: list[str] = []
+    """As palavras compartilhadas que mais pesaram. Ver "cobol, mainframe" e
+    ver "valor, total" distingue num relance o que a pontuação não
+    distingue."""
+    capabilities: list[str] = []
+    model_ref: str | None = None
 
 
 class PipelineAnswers(BaseModel):
@@ -699,3 +724,70 @@ class PublicAgentOut(BaseModel):
     lifecycle: str
     tools: list[str] = Field(default_factory=list)
     model_ref: str | None = None
+
+
+# ─── Monitoramento ──────────────────────────────────────────────────────────
+#
+# `cost_usd` é opcional em todos os agregados por uma razão só: nulo
+# significa "não sei", e zero significa "foi de graça". Confundir os dois faz
+# o painel subestimar o gasto exatamente quando alguém cadastra um modelo sem
+# preço. Por isso cada agregado carrega também a contagem do que ficou sem
+# custo apurado.
+
+
+class Totals(BaseModel):
+    runs: int
+    cost_usd: Decimal | None
+    runs_without_cost: int
+    tokens_in: int
+    tokens_out: int
+    errors: int
+    fallback_runs: int
+    p50_ms: int | None
+    p95_ms: int | None
+
+
+class CostPoint(BaseModel):
+    day: date
+    runs: int
+    cost_usd: Decimal | None
+    errors: int
+
+
+class AgentCost(BaseModel):
+    agent_id: UUID
+    slug: str
+    name: str
+    runs: int
+    cost_usd: Decimal | None
+    runs_without_cost: int
+    errors: int
+    avg_ms: int | None
+
+
+class ModelCost(BaseModel):
+    model_ref: str
+    provider: str
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    cost_usd: Decimal | None
+    calls_without_cost: int
+    errors: int
+
+
+class TriggerCost(BaseModel):
+    source: str
+    runs: int
+    cost_usd: Decimal | None
+
+
+class MetricsOverview(BaseModel):
+    window: str
+    days: int
+    since: datetime
+    totals: Totals
+    series: list[CostPoint]
+    by_agent: list[AgentCost]
+    by_model: list[ModelCost]
+    by_trigger: list[TriggerCost]

@@ -60,7 +60,7 @@ async def _unique_slug(session: AsyncSession, workspace_id: UUID, desejado: str)
     raise RuntimeError("não foi possível achar um slug livre")
 
 
-def _capacidades(blueprint: dict[str, object] | None) -> tuple[str, ...]:
+def capabilities_of(blueprint: dict[str, object] | None) -> tuple[str, ...]:
     """As capacidades de uma versão são os requisitos funcionais do blueprint.
 
     É a lista que o pipeline produz respondendo "o que o agente precisa saber
@@ -81,7 +81,7 @@ async def snapshot_of(session: AsyncSession, versao: AgentVersion) -> Snapshot:
     """Snapshot de uma versão já gravada, para comparar com a próxima."""
     modelo = await session.get(Model, versao.model_id)
     return Snapshot(
-        capabilities=_capacidades(versao.blueprint),
+        capabilities=capabilities_of(versao.blueprint),
         model_ref=modelo.model_ref if modelo else "",
         fallbacks=tuple(str(m) for m in versao.fallback_model_ids),
         tools=tuple(str(t.get("tool", "")) for t in versao.tool_bindings),
@@ -93,7 +93,7 @@ async def snapshot_of(session: AsyncSession, versao: AgentVersion) -> Snapshot:
 
 def snapshot_of_spec(spec: AgentSpecification, blueprint: dict[str, object] | None) -> Snapshot:
     return Snapshot(
-        capabilities=_capacidades(blueprint),
+        capabilities=capabilities_of(blueprint),
         model_ref=spec.model.model_ref,
         fallbacks=tuple(spec.model.fallback_model_ids),
         tools=tuple(t.tool for t in spec.tools),

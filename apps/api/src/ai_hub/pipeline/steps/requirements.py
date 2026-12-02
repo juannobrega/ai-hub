@@ -11,6 +11,7 @@ o que foi decidido pela pessoa e o que foi inferido pelo sistema.
 import json
 from typing import Any
 
+from ai_hub.pipeline.baseline import apply_to, baseline_of
 from ai_hub.pipeline.contracts import (
     Assumption,
     IntentArtifact,
@@ -56,13 +57,16 @@ class RequirementsStep:
         }
         if ctx.answers:
             contexto["respostas_do_usuario"] = ctx.answers
+        base = baseline_of(ctx.pipeline)
+        if base:
+            contexto["agente_atual"] = base
 
         try:
             resultado = await structured_call(
                 ctx.session,
                 model=ctx.worker_model,
                 output_type=RequirementsArtifact,
-                system=SYSTEM,
+                system=apply_to(SYSTEM, ctx.pipeline),
                 user=json.dumps(contexto, ensure_ascii=False, indent=2),
             )
         except StepLLMError as exc:

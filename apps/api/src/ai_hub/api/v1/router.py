@@ -7,6 +7,7 @@ from ai_hub.api.v1 import (
     auth,
     creations,
     credentials,
+    metrics,
     providers,
     runs,
     teams,
@@ -22,3 +23,4 @@ api_v1.include_router(providers.router)
 api_v1.include_router(agents.router)
 api_v1.include_router(creations.router)
 api_v1.include_router(runs.router)
+api_v1.include_router(metrics.router)

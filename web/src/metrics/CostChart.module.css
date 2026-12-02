@@ -1,0 +1,48 @@
+.wrap {
+  padding: var(--space-5);
+}
+.chart {
+  display: block;
+  width: 100%;
+  height: 160px;
+  overflow: visible;
+}
+.bar {
+  fill: var(--accent);
+  opacity: 0.85;
+  transition: opacity 0.1s ease;
+}
+.bar:hover {
+  opacity: 1;
+}
+.barErr {
+  fill: var(--error);
+}
+.barEmpty {
+  fill: var(--divider);
+}
+.grid {
+  stroke: var(--divider);
+  stroke-width: 1;
+}
+.axis {
+  fill: var(--fg-faint);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+.legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-3);
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+}
+.swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-2);
+  border-radius: 2px;
+  vertical-align: baseline;
+}

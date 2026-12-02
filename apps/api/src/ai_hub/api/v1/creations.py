@@ -112,14 +112,23 @@ async def create(
     processo.
     """
     principal.require_role("platform", "builder")
-    pipeline = await create_pipeline(
-        session,
-        workspace_id=principal.workspace_id,
-        description=payload.description,
-        created_by=principal.user_id,
-        max_cost_usd=round(payload.max_cost_usd, 6),  # type: ignore[arg-type]
-        preferences=payload.preferences,
-    )
+    if payload.enhance_agent_id is not None:
+        alvo = await session.get(Agent, payload.enhance_agent_id)
+        if alvo is None or alvo.workspace_id != principal.workspace_id:
+            raise errors.not_found("Agente", str(payload.enhance_agent_id))
+
+    try:
+        pipeline = await create_pipeline(
+            session,
+            workspace_id=principal.workspace_id,
+            description=payload.description,
+            created_by=principal.user_id,
+            max_cost_usd=round(payload.max_cost_usd, 6),  # type: ignore[arg-type]
+            preferences=payload.preferences,
+            enhance_agent_id=payload.enhance_agent_id,
+        )
+    except ValueError as exc:
+        raise errors.conflict(str(exc)) from exc
     await session.commit()
     pipeline = await _load(session, principal, pipeline.id)
     return await _to_out(session, pipeline)
