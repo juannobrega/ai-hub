@@ -49,6 +49,9 @@ qualquer engenheiro com um argumento melhor).
 | [0025](#adr-0025) | Segredo digitado na UI, cifrado no banco (emenda à 0007) | Juan Pablo | aceita |
 | [0026](#adr-0026) | Cadeia de fallback ordenada entre modelos e provedores | Juan Pablo | aceita |
 | [0027](#adr-0027) | Frontend no padrão do Lognix: Vite, CSS Modules, Radix | Juan Pablo | aceita |
+| [0028](#adr-0028) | Agentes criados por pipeline, a partir de linguagem natural | Juan Pablo | aceita |
+| [0029](#adr-0029) | Cada agente tem um chat próprio em `/a/{nome}` | Juan Pablo | aceita |
+| [0030](#adr-0030) | Escopo reduzido: só criação de agentes e os agentes | Juan Pablo | aceita |
 
 ---
 
@@ -340,7 +343,12 @@ chave uma caça a dezenas de entidades.
 <a id="adr-0012"></a>
 ## ADR-0012 — Criação de agente: modelo obrigatório, fallback opcional, configuração explícita
 
-**Status:** aceita · **Decisor:** Juan Pablo (requisito) + Claude Opus 5 (detalhamento)
+> **Reposicionada pela [ADR-0028](#adr-0028)** em 2026-12-02: o wizard de
+> quatro passos passa a ser a *visão avançada*, e o caminho principal é o
+> pipeline em linguagem natural. As regras abaixo continuam valendo — agora
+> como responsabilidade do pipeline.
+
+**Status:** aceita (reposicionada) · **Decisor:** Juan Pablo (requisito) + Claude Opus 5 (detalhamento)
 · **Data:** 2026-12-01
 **Base da decisão:** instrução direta — *"para criar um agente deve ser escolhido um
 modelo + modelo de fallback (caso haja fallback configurado). Deve ser setado a
@@ -980,3 +988,102 @@ src/
   abreviação.
 - A regra que sobrevive de todas as ADRs anteriores: **a API é a única
   fronteira; nenhuma regra de domínio vive no frontend.**
+
+---
+
+<a id="adr-0028"></a>
+## ADR-0028 — Agentes são criados por pipeline, a partir de linguagem natural
+
+**Status:** aceita · **Decisor:** Juan Pablo (produto) · **Data:** 2026-12-02
+**Base da decisão:** especificação entregue pelo dono do produto
+(*Agent Creation Pipeline* v1.0), com a instrução *"esse vai ser o pipeline
+para criar um agente"*.
+
+**Decisão.** A criação de agentes passa a ser um pipeline de nove etapas que
+transforma descrição em linguagem natural em agente publicado, com três
+artefatos separados: **Blueprint** (o que construir), **Specification** (como
+funciona) e **Runtime** (executa). Detalhado em
+[pipeline de criação](../01-produto/pipeline-de-criacao.md).
+
+**Relação com a [ADR-0012](#adr-0012).** Não a substitui: o wizard de quatro
+passos vira a **visão avançada**, para quem quer mexer nos parâmetros
+diretamente. A própria especificação prevê isso. As regras da 0012 continuam
+valendo e agora são responsabilidade do pipeline: modelo primário obrigatório,
+fallback validado por capacidade, publicar exige ter sido executado.
+
+**Duas decisões minhas, dentro do que a especificação deixou em aberto:**
+
+1. **A Specification é JSONB versionado, não colunas.** A especificação a
+   descreve como documento JSON validável por schema e evoluível sem quebrar
+   agentes existentes — isso exige JSON. Mantenho em coluna apenas o que
+   precisa de chave estrangeira e índice (`model_id`, sobretudo): guardar o
+   `model_id` dentro do JSON perderia a integridade referencial, e o catálogo
+   de modelos é justamente o que não pode apontar para o vazio.
+2. **O pipeline tem teto de custo próprio.** São 20 a 50 chamadas de LLM por
+   agente criado, e o teto do agente não cobre o processo que o cria. Sem um
+   teto separado, um loop de otimização vira uma conta que ninguém autorizou.
+   As etapas usam um modelo barato por padrão, configurável.
+
+**Consequências.** Construir o pipeline é construir um orquestrador com estado
+persistido por etapa, retomada e eventos — não uma sequência de chamadas. Em
+troca, uma falha na avaliação não obriga a repetir a análise de intenção, e
+cada decisão fica auditável.
+
+---
+
+<a id="adr-0029"></a>
+## ADR-0029 — Cada agente tem um chat próprio em `/a/{nome}`
+
+**Status:** aceita · **Decisor:** Juan Pablo (produto) · **Data:** 2026-12-02
+**Base da decisão:** instrução direta — *"para acessar um agente específico,
+deve ser {host}/a/{agent_name}, e aí ele abre um chat, estilo ChatGPT"*.
+
+**Decisão.** O `url_path` da [anatomia do agente](../01-produto/anatomia-do-agente.md)
+ganha uma interface: `/a/{nome}` abre uma conversa com aquele agente, no
+formato que todo mundo já conhece — histórico, resposta em streaming,
+mensagem embaixo.
+
+**O que isso define, e que não era óbvio:**
+
+| Decisão | Razão |
+|---|---|
+| O chat é a **superfície de consumo**, separada do catálogo em `/agentes` | Quem usa um agente não quer ver configuração; quem o configura não quer rolar uma conversa |
+| Conversa tem identidade própria e persiste | Sem isso, recarregar a página perde o contexto, e é o primeiro reflexo de quem está testando |
+| O chat usa a **versão publicada**; o playground usa o rascunho | São públicos diferentes: um consome, o outro desenvolve |
+| Cada resposta mostra custo e modelo usado, discretamente | É um Hub de IA: quem usa precisa poder notar que o agente caiu para um fallback |
+
+**Consequências.** A conversa precisa de persistência (`conversations`,
+`messages`), e o SSE do runtime passa a alimentar duas telas em vez de uma. O
+caminho `/a/` fica fora de `/v1/`, como já previsto na anatomia: é superfície
+de consumo, com autenticação e limite próprios.
+
+---
+
+<a id="adr-0030"></a>
+## ADR-0030 — Escopo reduzido: só criação de agentes e os agentes
+
+**Status:** aceita · **Decisor:** Juan Pablo (produto) · **Data:** 2026-12-02
+**Base da decisão:** instrução direta — *"vamos implementar somente a lógica
+de criação dos agentes e os agentes. Bases de conhecimento, workflow, fazemos
+depois, vamos garantir que a criação de agentes está redondo"*.
+
+**Decisão.** As fases F2 (conhecimento) e F4 (orquestração multiagente) saem
+do caminho crítico. O foco é deixar a criação e a execução de agentes
+completas antes de abrir frente nova.
+
+**Concordo, e vale registrar por quê:** o pipeline de criação atravessa tudo —
+intenção, modelo, ferramentas, validação, avaliação, publicação. Abrir
+conhecimento e workflows antes dele estar redondo multiplicaria o que precisa
+funcionar junto, e nenhuma das três coisas ficaria confiável.
+
+**Consequências no pipeline**, que já as absorve por desenho:
+
+- A etapa de descoberta reporta conhecimento como **dependência não
+  atendida** — comportamento que a especificação já prevê para recurso
+  inexistente, então nada precisa ser contornado.
+- A etapa de arquitetura só produz `single_agent`.
+- O catálogo mantém as telas de bases, ferramentas e workflows explicando o
+  conceito e a fase, como hoje.
+
+Quando as entidades existirem, as etapas passam a enxergá-las sem mudança de
+desenho.
