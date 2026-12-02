@@ -10,8 +10,10 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
@@ -22,8 +24,10 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ai_hub.db.base import Base, TimestampMixin
@@ -227,6 +231,164 @@ class Model(Base, TimestampMixin):
     provider: Mapped[Provider] = relationship(back_populates="models", lazy="selectin")
 
 
+class Agent(Base, TimestampMixin):
+    """Agente — a entidade central do Hub.
+
+    Segue a anatomia definida pelo dono do produto
+    (docs/planning/01-produto/anatomia-do-agente.md):
+
+        url path  → como o mundo fora do Hub fala com ele
+        shared    → ferramentas e memórias do catálogo, vinculadas
+        própria   → a memória que nasce e morre com o agente
+        models    → primário + cadeia de fallback
+
+    A configuração vive em `agent_versions`, que é imutável. Esta tabela
+    guarda só a identidade e o ponteiro para a versão publicada.
+    """
+
+    __tablename__ = "agents"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug"),
+        # O caminho é contrato publicado: dois agentes não podem disputá-lo.
+        UniqueConstraint("workspace_id", "url_path"),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
+    """Organiza o catálogo. Pode ser renomeado."""
+    url_path: Mapped[str] = mapped_column(String(100), nullable=False)
+    """Caminho público em /a/{url_path}. É contrato: não muda depois de
+    publicado, porque quem integrou não pode quebrar por causa de um nome
+    melhor."""
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    """Obrigatória: aparece no catálogo e é o que um supervisor lê para
+    decidir delegação. Descrição vazia degrada a orquestração."""
+    owner_team_id: Mapped[UUID | None] = mapped_column(ForeignKey("teams.id", ondelete="SET NULL"))
+    lifecycle: Mapped[str] = mapped_column(String(20), nullable=False, server_default="draft")
+    """draft | published | deprecated"""
+    current_version_id: Mapped[UUID | None] = mapped_column()
+    """Versão publicada. FK adicionada depois de agent_versions existir."""
+    draft_version_id: Mapped[UUID | None] = mapped_column()
+    """Versão em edição, ainda não publicada."""
+    tags: Mapped[list[str]] = mapped_column(ARRAY(String), nullable=False, server_default="{}")
+    visibility: Mapped[str] = mapped_column(String(20), nullable=False, server_default="workspace")
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    versions: Mapped[list["AgentVersion"]] = relationship(
+        back_populates="agent",
+        cascade="all, delete-orphan",
+        foreign_keys="AgentVersion.agent_id",
+    )
+
+
+class AgentVersion(Base):
+    """Snapshot imutável da configuração (ADR-0005).
+
+    Nada aqui muda depois de criado. Editar um agente cria uma versão nova;
+    publicar move o ponteiro. É o que permite reproduzir um run antigo,
+    comparar duas configurações e avaliar por versão.
+    """
+
+    __tablename__ = "agent_versions"
+    __table_args__ = (UniqueConstraint("agent_id", "version"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    agent_id: Mapped[UUID] = mapped_column(
+        ForeignKey("agents.id", ondelete="CASCADE"), nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+
+    # ─── Models (a base da anatomia) ────────────────────────────────────────
+    model_id: Mapped[UUID] = mapped_column(ForeignKey("models.id"), nullable=False)
+    fallback_model_ids: Mapped[list[UUID]] = mapped_column(
+        ARRAY(PGUUID(as_uuid=True)), nullable=False, server_default="{}"
+    )
+    """Fallbacks próprios do agente, em ordem. Têm precedência sobre a cadeia
+    global dos provedores, que serve de rede de segurança a partir dali."""
+
+    params: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    """temperature, top_p, stop, max_tokens"""
+    limits: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    """max_iterations, timeout_s, max_cost_usd — sem opção de ilimitado
+    (ADR-0009)."""
+
+    # ─── Componentes compartilhados e próprios ──────────────────────────────
+    tool_bindings: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    kb_bindings: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    memory_bindings: Mapped[list[dict[str, object]]] = mapped_column(
+        JSONB, nullable=False, server_default="[]"
+    )
+    """[{memory_id, mode: "read" | "read_write"}] — o modo é explícito porque
+    memória compartilhada sem controle de escrita vira canal de contaminação
+    entre agentes que não deveriam se influenciar."""
+
+    guardrails: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    output_schema: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+
+    changelog: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """Quando foi executada no playground. Publicar exige ter sido testada ao
+    menos uma vez (ADR-0012)."""
+
+    agent: Mapped[Agent] = relationship(back_populates="versions", foreign_keys=[agent_id])
+    model: Mapped[Model] = relationship(lazy="selectin")
+
+
+class Memory(Base, TimestampMixin):
+    """Memória, nos dois escopos da anatomia.
+
+    `shared`: registrada no Hub e vinculável a vários agentes — serve ao caso
+    em que dois agentes precisam enxergar o mesmo estado sem copiar contexto
+    entre eles (ADR-0008).
+
+    `agent`: nasce e morre com o agente, e não é visível a mais ninguém. É o
+    default — um agente começa privado e só ganha acesso ao compartilhado
+    quando alguém decide vinculá-lo.
+    """
+
+    __tablename__ = "memories"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "slug"),
+        # O banco garante a regra: memória de agente tem dono, compartilhada não.
+        CheckConstraint(
+            "(scope = 'agent') = (owner_agent_id IS NOT NULL)",
+            name="scope_implica_dono",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    slug: Mapped[str] = mapped_column(String(100), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    scope: Mapped[str] = mapped_column(String(10), nullable=False)
+    """shared | agent"""
+    owner_agent_id: Mapped[UUID | None] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    """conversation | summary | key_value | vector"""
+    config: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    retention: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class ApiKey(Base, TimestampMixin):
     """Chave de API. Guardamos o hash e um prefixo visível para identificação."""
 
@@ -244,6 +406,104 @@ class ApiKey(Base, TimestampMixin):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Run(Base):
+    """Uma execução concreta.
+
+    Agrega o que aconteceu: entrada, saída, status, tokens e custo. O detalhe
+    de *como* aconteceu vive nos spans.
+    """
+
+    __tablename__ = "runs"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "idempotency_key"),
+        Index("ix_runs_subject", "subject_kind", "subject_id", "queued_at"),
+        Index(
+            "ix_runs_ativos",
+            "status",
+            postgresql_where=text("status in ('queued','running','awaiting_approval')"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    workspace_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    """agent | workflow | routine | ingestion | eval"""
+    subject_kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    subject_id: Mapped[UUID] = mapped_column(nullable=False)
+    subject_version: Mapped[int | None] = mapped_column(Integer)
+    parent_run_id: Mapped[UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    conversation_id: Mapped[UUID | None] = mapped_column()
+    trigger_source: Mapped[str] = mapped_column(String(20), nullable=False)
+    """ui | api | cron | webhook | event | agent | playground"""
+    idempotency_key: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+
+    input: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    output: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    error: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+
+    tokens_in: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    tokens_out: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    """Nulo quando algum modelo usado não tem preço configurado. Zero
+    afirmaria que foi de graça (ver nota em Model.price_in_per_mtok)."""
+    iterations: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    used_fallback: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    """Destacado fora dos spans: fallback que ninguém nota é provedor primário
+    fora do ar por uma semana sem ninguém perceber."""
+
+    actor_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+
+    spans: Mapped[list["Span"]] = relationship(back_populates="run", cascade="all, delete-orphan")
+
+
+class Span(Base):
+    """Unidade dentro de um run: uma chamada de LLM, uma ferramenta, um
+    retrieval, uma tentativa de fallback.
+
+    É o que permite responder "o que aconteceu?" sem abrir o banco — e é tela
+    de produto, não telemetria (ADR-0006).
+    """
+
+    __tablename__ = "spans"
+    __table_args__ = (Index("ix_spans_run", "run_id", "started_at"),)
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7)
+    run_id: Mapped[UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), nullable=False)
+    parent_span_id: Mapped[UUID | None] = mapped_column(ForeignKey("spans.id", ondelete="CASCADE"))
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    """llm | tool | retrieval | guardrail | agent | memory"""
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(10), nullable=False)
+    """ok | error | skipped"""
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+
+    input: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    output: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+    attributes: Mapped[dict[str, object]] = mapped_column(
+        JSONB, nullable=False, server_default="{}"
+    )
+    """Por tipo: llm → provider, model, finish_reason, tentativa, fallback_de;
+    tool → tool_slug, http_status; retrieval → kb_ids, k, scores."""
+
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+
+    run: Mapped[Run] = relationship(back_populates="spans")
 
 
 class AuditLog(Base):

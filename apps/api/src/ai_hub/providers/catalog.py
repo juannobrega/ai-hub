@@ -23,7 +23,10 @@ from typing import Any
 
 import httpx
 
+from ai_hub.logging import get_logger
 from ai_hub.providers.openrouter import DEFAULT_BASE_URL
+
+log = get_logger(__name__)
 
 
 @dataclass(slots=True)
@@ -160,14 +163,70 @@ def parse_openrouter_models(payload: dict[str, Any]) -> list[ModelSpec]:
     return specs
 
 
+def normalize_model_key(model_ref: str) -> str:
+    """Chave de comparação entre catálogos de fornecedores diferentes.
+
+    O mesmo modelo aparece como `claude-opus-5-5` na Anthropic e
+    `anthropic/claude-opus-5.5` no OpenRouter. Normaliza removendo o
+    namespace, igualando separadores e descartando o sufixo de data, que só a
+    Anthropic usa.
+    """
+    key = model_ref.split("/", 1)[-1].lower().replace(".", "-")
+    partes = key.split("-")
+    # Sufixo de data (claude-haiku-4-5-20251001) não distingue o modelo.
+    if partes and len(partes[-1]) == 8 and partes[-1].isdigit():
+        partes = partes[:-1]
+    return "-".join(partes)
+
+
+def price_index(specs: list[ModelSpec]) -> dict[str, tuple[float | None, float | None]]:
+    """Índice de preços por chave normalizada, para referência cruzada."""
+    return {
+        normalize_model_key(spec.model_ref): (spec.price_in_per_mtok, spec.price_out_per_mtok)
+        for spec in specs
+        if spec.price_in_per_mtok is not None
+    }
+
+
+def apply_reference_prices(
+    specs: list[ModelSpec], prices: dict[str, tuple[float | None, float | None]]
+) -> int:
+    """Preenche preço ausente a partir de um catálogo de referência.
+
+    Existe porque o `models.list` da Anthropic **não informa preço**, e sem
+    preço o painel de custo mostra "—" em toda execução. O catálogo público do
+    OpenRouter publica o preço de lista dos mesmos modelos, então serve de
+    referência — é evidência, não chute.
+
+    O modelo marcado assim registra a origem em `extra.price_source`, para que
+    ninguém confunda preço referenciado com preço confirmado no contrato.
+    """
+    preenchidos = 0
+    for spec in specs:
+        if spec.price_in_per_mtok is not None:
+            continue
+        referencia = prices.get(normalize_model_key(spec.model_ref))
+        if referencia is None:
+            continue
+        spec.price_in_per_mtok, spec.price_out_per_mtok = referencia
+        spec.extra = {**spec.extra, "price_source": "openrouter-reference"}
+        preenchidos += 1
+    return preenchidos
+
+
 async def fetch_anthropic_models(
-    api_key: str, *, base_url: str | None = None, timeout_s: float = 30.0
+    api_key: str,
+    *,
+    base_url: str | None = None,
+    timeout_s: float = 30.0,
+    with_reference_prices: bool = True,
 ) -> list[ModelSpec]:
     """Consulta o catálogo da própria Anthropic.
 
-    Devolve identificador e nome. **Não** devolve preço nem janela de contexto:
-    esses campos ficam nulos e precisam ser preenchidos na tela de provedores —
-    e aparecem como "—" até então, nunca como zero.
+    O `models.list` devolve identificador e nome — **não** devolve preço nem
+    janela de contexto. O preço é então referenciado do catálogo público do
+    OpenRouter, que lista os mesmos modelos; o que não casar fica nulo e
+    aparece como "—", nunca como zero.
     """
     import anthropic
 
@@ -200,9 +259,21 @@ async def fetch_anthropic_models(
                     extra={"source": "anthropic.models.list"},
                 )
             )
-        return specs
     finally:
         await client.close()
+
+    # Preço: a Anthropic não o informa, e sem ele o painel de custo fica mudo.
+    # O catálogo público do OpenRouter lista os mesmos modelos com preço.
+    if with_reference_prices:
+        try:
+            referencia = await fetch_openrouter_models(timeout_s=timeout_s)
+            preenchidos = apply_reference_prices(specs, price_index(referencia))
+            if preenchidos:
+                log.info("preços referenciados do OpenRouter", modelos=preenchidos)
+        except Exception as exc:  # noqa: BLE001 - referência é melhoria, não requisito
+            log.warning("catálogo de referência indisponível", erro=str(exc)[:160])
+
+    return specs
 
 
 async def fetch_openrouter_models(
@@ -224,8 +295,11 @@ def models_for_provider_kind(kind: str) -> tuple[ModelSpec, ...]:
 __all__ = [
     "ANTHROPIC_MODELS",
     "ModelSpec",
+    "apply_reference_prices",
     "fetch_anthropic_models",
     "fetch_openrouter_models",
     "models_for_provider_kind",
+    "normalize_model_key",
     "parse_openrouter_models",
+    "price_index",
 ]

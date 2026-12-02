@@ -55,7 +55,12 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF", "BLE"]
-ignore = ["A003"]
+ignore = [
+    "A003",
+    # Query/Depends em default é a forma idiomática do FastAPI de declarar
+    # parâmetros; a regra foi escrita para outro contexto.
+    "B008",
+]
 
 [tool.mypy]
 python_version = "3.13"

@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from ai_hub.api.v1 import auth, credentials, providers, teams, workspace
+from ai_hub.api.v1 import agents, auth, credentials, providers, runs, teams, workspace
 
 api_v1 = APIRouter(prefix="/v1")
 api_v1.include_router(auth.router)
@@ -10,3 +10,5 @@ api_v1.include_router(workspace.router)
 api_v1.include_router(teams.router)
 api_v1.include_router(credentials.router)
 api_v1.include_router(providers.router)
+api_v1.include_router(agents.router)
+api_v1.include_router(runs.router)

@@ -121,6 +121,10 @@ class ChatResponse(BaseModel):
     usage: Usage = Field(default_factory=Usage)
     model_ref: str = ""
     provider: str = ""
+    dropped_params: list[str] = Field(default_factory=list)
+    """Parâmetros descartados pelo provedor. Vão para o span: ajuste que não
+    chega ao modelo precisa ser visível, senão alguém procura por horas o
+    efeito de uma temperatura que nunca foi aplicada."""
     raw: dict[str, Any] = Field(default_factory=dict)
     """Resposta bruta, gravada no span para depuração."""
 
@@ -134,6 +138,12 @@ class MessageStartEvent(BaseModel):
     type: Literal["message_start"] = "message_start"
     model_ref: str
     provider: str
+    dropped_params: list[str] = Field(default_factory=list)
+    """Parâmetros do pedido que este provedor não aceita e descartou.
+
+    Viaja no evento, e não em atributo do cliente, porque o cliente é
+    compartilhado entre requisições concorrentes — estado mutável ali vazaria
+    o aviso de um pedido para o span de outro."""
 
 
 class TextDeltaEvent(BaseModel):
@@ -242,11 +252,13 @@ def collect_response(events: Sequence[ChatEvent]) -> ChatResponse:
     usage = Usage()
     finish: FinishReason = "stop"
     model_ref = provider = ""
+    dropped: list[str] = []
 
     for event in events:
         match event:
             case MessageStartEvent():
                 model_ref, provider = event.model_ref, event.provider
+                dropped = list(event.dropped_params)
             case TextDeltaEvent():
                 text_parts.append(event.text)
             case ToolCallEndEvent():
@@ -267,4 +279,5 @@ def collect_response(events: Sequence[ChatEvent]) -> ChatResponse:
         usage=usage,
         model_ref=model_ref,
         provider=provider,
+        dropped_params=dropped,
     )

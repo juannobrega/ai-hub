@@ -1,0 +1,519 @@
+"""Agentes: catálogo, versões e invocação.
+
+Segue a anatomia definida pelo dono do produto: caminho de URL próprio,
+componentes compartilhados do Hub, memória própria e models.
+
+Versões são imutáveis (ADR-0005): editar cria uma nova, e publicar move o
+ponteiro. É o que permite reproduzir um run antigo e avaliar por versão.
+"""
+
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from uuid import UUID
+
+from fastapi import APIRouter, Query, Request, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from ai_hub.api import errors
+from ai_hub.api.deps import CurrentPrincipal, Db
+from ai_hub.api.v1.schemas import (
+    AgentCreate,
+    AgentOut,
+    AgentUpdate,
+    AgentVersionIn,
+    AgentVersionOut,
+    InvokeRequest,
+    InvokeResponse,
+    Page,
+    PublishRequest,
+)
+from ai_hub.db.models import Agent, AgentVersion, AuditLog, Model, Team
+from ai_hub.db.session import get_sessionmaker
+from ai_hub.logging import get_logger
+from ai_hub.providers.base import Message
+from ai_hub.runtime.agent import AgentRunner, load_version
+from ai_hub.runtime.events import RunEvent, RunFailed, RunFinished
+from ai_hub.runtime.tools import NATIVE_TOOLS
+from ai_hub.runtime.tracing import RunRecorder
+
+router = APIRouter(prefix="/agents", tags=["agentes"])
+log = get_logger(__name__)
+
+
+# ─── Serialização ───────────────────────────────────────────────────────────
+
+
+async def _to_out(session: Db, agent: Agent) -> AgentOut:
+    out = AgentOut.model_validate(agent)
+    for attr, version_id in (
+        ("current_version", agent.current_version_id),
+        ("draft_version", agent.draft_version_id),
+    ):
+        if version_id:
+            versao = await session.get(AgentVersion, version_id)
+            if versao:
+                setattr(out, attr, versao.version)
+                if attr == "current_version" or out.model_ref is None:
+                    modelo = await session.get(Model, versao.model_id)
+                    out.model_ref = modelo.model_ref if modelo else None
+                    out.tool_count = len(versao.tool_bindings)
+    if agent.owner_team_id:
+        time_ = await session.get(Team, agent.owner_team_id)
+        out.owner_team_slug = time_.slug if time_ else None
+    return out
+
+
+async def _load(session: Db, principal: CurrentPrincipal, id_or_slug: str) -> Agent:
+    stmt = select(Agent).where(
+        Agent.workspace_id == principal.workspace_id, Agent.archived_at.is_(None)
+    )
+    try:
+        stmt = stmt.where(Agent.id == UUID(id_or_slug))
+    except ValueError:
+        stmt = stmt.where(Agent.slug == id_or_slug)
+    agent = (await session.execute(stmt)).scalar_one_or_none()
+    if agent is None:
+        raise errors.not_found("Agente", id_or_slug)
+    return agent
+
+
+async def _validate_models(
+    session: Db, principal: CurrentPrincipal, payload: AgentVersionIn
+) -> Model:
+    """O modelo primário é obrigatório e precisa estar habilitado (ADR-0012).
+
+    Os fallbacks são validados por **capacidade**: um fallback que não suporta
+    chamada de ferramenta transforma degradação em falha, que é pior do que
+    não ter fallback nenhum.
+    """
+    primario = await session.get(Model, payload.model_id)
+    if primario is None:
+        raise errors.not_found("Modelo", str(payload.model_id))
+    if not primario.enabled:
+        raise errors.conflict(
+            f"O modelo '{primario.model_ref}' não está habilitado. "
+            "Habilite-o em Configurações → Provedores."
+        )
+
+    exige_tools = bool(payload.tool_bindings)
+    if exige_tools and not primario.supports_tools:
+        raise errors.conflict(
+            f"O modelo '{primario.model_ref}' não suporta chamada de ferramenta, "
+            "mas o agente tem ferramentas vinculadas."
+        )
+
+    for fallback_id in payload.fallback_model_ids:
+        if fallback_id == payload.model_id:
+            raise errors.conflict("Um fallback não pode ser igual ao modelo primário.")
+        fallback = await session.get(Model, fallback_id)
+        if fallback is None:
+            raise errors.not_found("Modelo de fallback", str(fallback_id))
+        if not fallback.enabled:
+            raise errors.conflict(f"O fallback '{fallback.model_ref}' não está habilitado.")
+        if exige_tools and not fallback.supports_tools:
+            raise errors.conflict(
+                f"O fallback '{fallback.model_ref}' não suporta chamada de "
+                "ferramenta, exigida por este agente. Um fallback incompatível "
+                "transforma degradação em falha."
+            )
+
+    desconhecidas = [b.tool for b in payload.tool_bindings if b.tool not in NATIVE_TOOLS]
+    if desconhecidas:
+        raise errors.conflict(
+            f"Ferramentas desconhecidas: {', '.join(desconhecidas)}. "
+            f"Disponíveis nesta fase: {', '.join(sorted(NATIVE_TOOLS))}."
+        )
+    return primario
+
+
+def _new_version(
+    agent_id: UUID, numero: int, payload: AgentVersionIn, autor: UUID | None
+) -> AgentVersion:
+    return AgentVersion(
+        agent_id=agent_id,
+        version=numero,
+        system_prompt=payload.system_prompt,
+        model_id=payload.model_id,
+        fallback_model_ids=payload.fallback_model_ids,
+        params=payload.params.model_dump(),
+        limits=payload.limits.model_dump(),
+        tool_bindings=[b.model_dump(mode="json") for b in payload.tool_bindings],
+        memory_bindings=[b.model_dump(mode="json") for b in payload.memory_bindings],
+        output_schema=payload.output_schema,
+        changelog=payload.changelog,
+        created_by=autor,
+    )
+
+
+# ─── Catálogo ───────────────────────────────────────────────────────────────
+
+
+@router.get("", response_model=Page[AgentOut], summary="Listar agentes")
+async def list_agents(
+    session: Db,
+    principal: CurrentPrincipal,
+    q: str | None = Query(default=None),
+    lifecycle: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+) -> Page[AgentOut]:
+    filtros = [Agent.workspace_id == principal.workspace_id, Agent.archived_at.is_(None)]
+    if lifecycle:
+        filtros.append(Agent.lifecycle == lifecycle)
+    if q:
+        padrao = f"%{q.lower()}%"
+        filtros.append(
+            func.lower(Agent.name).like(padrao)
+            | Agent.slug.like(padrao)
+            | func.lower(Agent.description).like(padrao)
+        )
+
+    agentes = list(
+        (
+            await session.execute(select(Agent).where(*filtros).order_by(Agent.name).limit(limit))
+        ).scalars()
+    )
+    total = (
+        await session.execute(select(func.count()).select_from(Agent).where(*filtros))
+    ).scalar_one()
+    return Page[AgentOut](data=[await _to_out(session, a) for a in agentes], total=int(total))
+
+
+@router.post(
+    "", response_model=AgentOut, status_code=status.HTTP_201_CREATED, summary="Criar agente"
+)
+async def create_agent(payload: AgentCreate, session: Db, principal: CurrentPrincipal) -> AgentOut:
+    principal.require_role("platform", "builder")
+    await _validate_models(session, principal, payload.version)
+
+    agent = Agent(
+        workspace_id=principal.workspace_id,
+        slug=payload.slug,
+        url_path=payload.url_path or payload.slug,
+        name=payload.name,
+        description=payload.description,
+        owner_team_id=payload.owner_team_id,
+        tags=payload.tags,
+        visibility=payload.visibility,
+        lifecycle="draft",
+        created_by=principal.user_id,
+    )
+    session.add(agent)
+    try:
+        await session.flush()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise errors.conflict(
+            f"Já existe um agente com o identificador '{payload.slug}' ou o "
+            f"caminho '{payload.url_path or payload.slug}'."
+        ) from exc
+
+    versao = _new_version(agent.id, 1, payload.version, principal.user_id)
+    session.add(versao)
+    await session.flush()
+    agent.draft_version_id = versao.id
+
+    session.add(
+        AuditLog(
+            workspace_id=principal.workspace_id,
+            actor_kind=principal.kind,
+            actor_id=principal.user_id,
+            action="agent.create",
+            resource_kind="agent",
+            resource_id=agent.id,
+            after={"slug": agent.slug, "url_path": agent.url_path},
+        )
+    )
+    await session.commit()
+    await session.refresh(agent)
+    return await _to_out(session, agent)
+
+
+@router.get("/{id_or_slug}", response_model=AgentOut, summary="Detalhar agente")
+async def get_agent(id_or_slug: str, session: Db, principal: CurrentPrincipal) -> AgentOut:
+    return await _to_out(session, await _load(session, principal, id_or_slug))
+
+
+@router.patch("/{id_or_slug}", response_model=AgentOut, summary="Atualizar metadados")
+async def update_agent(
+    id_or_slug: str, payload: AgentUpdate, session: Db, principal: CurrentPrincipal
+) -> AgentOut:
+    principal.require_role("platform", "builder")
+    agent = await _load(session, principal, id_or_slug)
+    mudancas = payload.model_dump(exclude_unset=True)
+    for campo, valor in mudancas.items():
+        setattr(agent, campo, valor)
+    session.add(
+        AuditLog(
+            workspace_id=principal.workspace_id,
+            actor_kind=principal.kind,
+            actor_id=principal.user_id,
+            action="agent.update",
+            resource_kind="agent",
+            resource_id=agent.id,
+            after={k: (str(v) if isinstance(v, UUID) else v) for k, v in mudancas.items()},
+        )
+    )
+    await session.commit()
+    await session.refresh(agent)
+    return await _to_out(session, agent)
+
+
+# ─── Versões ────────────────────────────────────────────────────────────────
+
+
+@router.get(
+    "/{id_or_slug}/versions", response_model=Page[AgentVersionOut], summary="Listar versões"
+)
+async def list_versions(
+    id_or_slug: str, session: Db, principal: CurrentPrincipal
+) -> Page[AgentVersionOut]:
+    agent = await _load(session, principal, id_or_slug)
+    versoes = list(
+        (
+            await session.execute(
+                select(AgentVersion)
+                .where(AgentVersion.agent_id == agent.id)
+                .order_by(AgentVersion.version.desc())
+            )
+        ).scalars()
+    )
+    saida = []
+    for v in versoes:
+        out = AgentVersionOut.model_validate(v)
+        modelo = await session.get(Model, v.model_id)
+        out.model_ref = modelo.model_ref if modelo else None
+        saida.append(out)
+    return Page[AgentVersionOut](data=saida, total=len(saida))
+
+
+@router.post(
+    "/{id_or_slug}/versions",
+    response_model=AgentVersionOut,
+    status_code=status.HTTP_201_CREATED,
+    summary="Criar nova versão",
+)
+async def create_version(
+    id_or_slug: str, payload: AgentVersionIn, session: Db, principal: CurrentPrincipal
+) -> AgentVersionOut:
+    principal.require_role("platform", "builder")
+    agent = await _load(session, principal, id_or_slug)
+    modelo = await _validate_models(session, principal, payload)
+
+    ultima = (
+        await session.execute(
+            select(func.max(AgentVersion.version)).where(AgentVersion.agent_id == agent.id)
+        )
+    ).scalar_one() or 0
+
+    versao = _new_version(agent.id, ultima + 1, payload, principal.user_id)
+    session.add(versao)
+    await session.flush()
+    agent.draft_version_id = versao.id
+
+    session.add(
+        AuditLog(
+            workspace_id=principal.workspace_id,
+            actor_kind=principal.kind,
+            actor_id=principal.user_id,
+            action="agent.version.create",
+            resource_kind="agent",
+            resource_id=agent.id,
+            after={"version": versao.version},
+        )
+    )
+    await session.commit()
+    await session.refresh(versao)
+
+    out = AgentVersionOut.model_validate(versao)
+    out.model_ref = modelo.model_ref
+    return out
+
+
+@router.post("/{id_or_slug}/publish", response_model=AgentOut, summary="Publicar versão")
+async def publish(
+    id_or_slug: str, payload: PublishRequest, session: Db, principal: CurrentPrincipal
+) -> AgentOut:
+    """Publicar é ato explícito, e exige ter sido testada ao menos uma vez.
+
+    Agente publicado que nunca executou é a origem mais comum de incidente
+    bobo, e o custo da exigência é um clique (ADR-0012).
+    """
+    principal.require_role("platform", "builder")
+    agent = await _load(session, principal, id_or_slug)
+
+    versao = await load_version(session, agent, version=payload.version)
+    if versao is None:
+        raise errors.not_found("Versão", str(payload.version or "rascunho"))
+    if versao.id == agent.current_version_id:
+        raise errors.conflict(f"A versão {versao.version} já está publicada.")
+    if versao.tested_at is None:
+        raise errors.conflict(
+            f"A versão {versao.version} nunca foi executada. Teste-a no "
+            "playground antes de publicar."
+        )
+
+    agent.current_version_id = versao.id
+    agent.lifecycle = "published"
+    versao.published_at = datetime.now(UTC)
+    if agent.draft_version_id == versao.id:
+        agent.draft_version_id = None
+
+    session.add(
+        AuditLog(
+            workspace_id=principal.workspace_id,
+            actor_kind=principal.kind,
+            actor_id=principal.user_id,
+            action="agent.publish",
+            resource_kind="agent",
+            resource_id=agent.id,
+            after={"version": versao.version},
+        )
+    )
+    await session.commit()
+    await session.refresh(agent)
+    log.info("agente publicado", agente=agent.slug, versao=versao.version)
+    return await _to_out(session, agent)
+
+
+# ─── Invocação ──────────────────────────────────────────────────────────────
+
+
+async def _event_stream(
+    agent_id: UUID,
+    version_number: int | None,
+    mensagem: str,
+    workspace_id: UUID,
+    actor_user_id: UUID | None,
+    trigger: str,
+) -> AsyncIterator[str]:
+    """Gera SSE.
+
+    Sessão própria, desacoplada da do request: o stream vive mais que o
+    handler, e a sessão do request já terá sido fechada quando os últimos
+    eventos saírem.
+    """
+    async with get_sessionmaker()() as session:
+        agent = await session.get(Agent, agent_id)
+        if agent is None:
+            yield _sse({"type": "run_failed", "kind": "not_found", "message": "agente removido"})
+            return
+        versao = await load_version(session, agent, version=version_number)
+        if versao is None:
+            yield _sse({"type": "run_failed", "kind": "no_version", "message": "sem versão"})
+            return
+
+        recorder = await RunRecorder.start(
+            session,
+            workspace_id=workspace_id,
+            kind="agent",
+            subject_kind="agent",
+            subject_id=agent.id,
+            subject_version=versao.version,
+            trigger_source=trigger,
+            payload={"message": mensagem},
+            actor_user_id=actor_user_id,
+        )
+        await session.commit()
+
+        runner = AgentRunner(session, agent=agent, version=versao, recorder=recorder)
+        try:
+            async for evento in runner.stream([Message.user(mensagem)]):
+                yield _sse(evento.model_dump(mode="json"))
+                if isinstance(evento, RunFinished) and versao.tested_at is None:
+                    versao.tested_at = datetime.now(UTC)
+            await session.commit()
+        except Exception as exc:
+            log.exception("falha no stream", agente=agent.slug)
+            await session.rollback()
+            yield _sse({"type": "run_failed", "kind": "internal", "message": str(exc)[:300]})
+
+
+def _sse(payload: dict[str, object]) -> str:
+    tipo = payload.get("type", "message")
+    return f"event: {tipo}\ndata: {json.dumps(payload, ensure_ascii=False, default=str)}\n\n"
+
+
+@router.post(
+    "/{id_or_slug}/invoke",
+    # A resposta é SSE ou JSON conforme `stream`, e o FastAPI não deriva
+    # schema de união com Response. O contrato JSON é InvokeResponse.
+    response_model=None,
+    responses={200: {"model": InvokeResponse}},
+    summary="Executar o agente",
+)
+async def invoke(
+    id_or_slug: str,
+    payload: InvokeRequest,
+    request: Request,
+    session: Db,
+    principal: CurrentPrincipal,
+) -> StreamingResponse | InvokeResponse:
+    agent = await _load(session, principal, id_or_slug)
+    versao = await load_version(session, agent, version=payload.version)
+    if versao is None:
+        raise errors.conflict(
+            "Este agente não tem versão executável. Crie uma configuração primeiro."
+        )
+
+    trigger = "playground" if payload.version is not None else "api"
+
+    if payload.stream:
+        return StreamingResponse(
+            _event_stream(
+                agent.id,
+                payload.version,
+                payload.message,
+                principal.workspace_id,
+                principal.user_id,
+                trigger,
+            ),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    recorder = await RunRecorder.start(
+        session,
+        workspace_id=principal.workspace_id,
+        kind="agent",
+        subject_kind="agent",
+        subject_id=agent.id,
+        subject_version=versao.version,
+        trigger_source=trigger,
+        payload={"message": payload.message},
+        actor_user_id=principal.user_id,
+    )
+    runner = AgentRunner(session, agent=agent, version=versao, recorder=recorder)
+
+    final: RunEvent | None = None
+    async for evento in runner.stream([Message.user(payload.message)]):
+        if isinstance(evento, RunFinished | RunFailed):
+            final = evento
+
+    if versao.tested_at is None and isinstance(final, RunFinished):
+        versao.tested_at = datetime.now(UTC)
+    await session.commit()
+
+    run = recorder.run
+    if isinstance(final, RunFailed):
+        raise errors.ProblemError(
+            type_=f"run-{final.kind}",
+            title="A execução falhou",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=final.message,
+            extra={"run_id": str(run.id), "partial_text": final.partial_text},
+        )
+
+    return InvokeResponse(
+        run_id=run.id,
+        status=run.status,
+        text=str(texto) if (texto := (run.output or {}).get("text")) else None,
+        tokens_in=run.tokens_in,
+        tokens_out=run.tokens_out,
+        cost_usd=float(run.cost_usd) if run.cost_usd is not None else None,
+        iterations=run.iterations,
+        duration_ms=run.duration_ms or 0,
+        used_fallback=run.used_fallback,
+    )

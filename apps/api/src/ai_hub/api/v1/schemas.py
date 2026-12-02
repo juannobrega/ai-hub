@@ -357,3 +357,184 @@ class ModelUpdate(BaseModel):
     enabled: bool | None = None
     is_default: bool | None = None
     fallback_order: int | None = Field(default=None, ge=1, le=20)
+
+
+# ─── Agentes ────────────────────────────────────────────────────────────────
+
+URL_PATH_PATTERN = r"^[a-z0-9]+(?:[-/][a-z0-9]+)*$"
+
+
+class AgentParams(BaseModel):
+    """Parâmetros de inferência. Defaults conservadores por decisão: agente
+    corporativo erra mais por criatividade excessiva que por falta dela."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    temperature: float | None = Field(default=0.2, ge=0, le=2)
+    top_p: float | None = Field(default=None, gt=0, le=1)
+    max_tokens: int = Field(default=2048, ge=1, le=200_000)
+    stop: list[str] = Field(default_factory=list, max_length=4)
+
+
+class AgentLimits(BaseModel):
+    """Os três tetos da ADR-0009. Sem opção de ilimitado, por desenho."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_iterations: int = Field(default=8, ge=1, le=100)
+    timeout_s: int = Field(default=60, ge=1, le=3600)
+    max_cost_usd: float = Field(default=0.50, gt=0, le=1000)
+
+
+class ToolBinding(BaseModel):
+    tool: str
+    """Nome da ferramenta nativa. Ferramentas de catálogo chegam na F3."""
+    approval: Literal["auto", "human"] = "auto"
+
+
+class MemoryBinding(BaseModel):
+    memory_id: UUID
+    mode: Literal["read", "read_write"] = "read"
+
+
+class AgentVersionIn(BaseModel):
+    system_prompt: str = Field(min_length=1, max_length=100_000)
+    model_id: UUID
+    fallback_model_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    params: AgentParams = Field(default_factory=AgentParams)
+    limits: AgentLimits = Field(default_factory=AgentLimits)
+    tool_bindings: list[ToolBinding] = Field(default_factory=list)
+    memory_bindings: list[MemoryBinding] = Field(default_factory=list)
+    output_schema: dict[str, object] | None = None
+    changelog: str | None = Field(default=None, max_length=2000)
+
+
+class AgentVersionOut(ORMModel):
+    id: UUID
+    version: int
+    system_prompt: str
+    model_id: UUID
+    model_ref: str | None = None
+    fallback_model_ids: list[UUID]
+    params: dict[str, object]
+    limits: dict[str, object]
+    tool_bindings: list[dict[str, object]]
+    memory_bindings: list[dict[str, object]]
+    output_schema: dict[str, object] | None
+    changelog: str | None
+    created_at: datetime
+    published_at: datetime | None
+    tested_at: datetime | None
+
+
+class AgentCreate(BaseModel):
+    slug: str = Field(pattern=SLUG_PATTERN, min_length=2, max_length=100)
+    name: str = Field(min_length=2, max_length=200)
+    description: str = Field(min_length=10, max_length=2000)
+    """Obrigatória e com mínimo real: aparece no catálogo e é o que um agente
+    supervisor lê para decidir delegação."""
+    url_path: str | None = Field(default=None, pattern=URL_PATH_PATTERN, max_length=100)
+    """Caminho público. Omitido, usa o slug."""
+    owner_team_id: UUID | None = None
+    tags: list[str] = Field(default_factory=list, max_length=12)
+    visibility: Literal["private", "team", "workspace"] = "workspace"
+    version: AgentVersionIn
+
+
+class AgentUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=200)
+    description: str | None = Field(default=None, min_length=10, max_length=2000)
+    owner_team_id: UUID | None = None
+    tags: list[str] | None = Field(default=None, max_length=12)
+    visibility: Literal["private", "team", "workspace"] | None = None
+
+
+class AgentOut(ORMModel):
+    id: UUID
+    slug: str
+    url_path: str
+    name: str
+    description: str
+    owner_team_id: UUID | None
+    owner_team_slug: str | None = None
+    lifecycle: str
+    tags: list[str]
+    visibility: str
+    current_version: int | None = None
+    draft_version: int | None = None
+    model_ref: str | None = None
+    tool_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class PublishRequest(BaseModel):
+    version: int | None = None
+    """Omitido, publica o rascunho corrente."""
+
+
+class InvokeRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=100_000)
+    version: int | None = None
+    stream: bool = False
+
+
+class InvokeResponse(BaseModel):
+    run_id: UUID
+    status: str
+    text: str | None
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None
+    """Nulo quando algum modelo usado não tem preço — nunca zero."""
+    iterations: int
+    duration_ms: int
+    used_fallback: bool
+
+
+# ─── Execuções ──────────────────────────────────────────────────────────────
+
+
+class SpanOut(ORMModel):
+    id: UUID
+    parent_span_id: UUID | None
+    kind: str
+    name: str
+    status: str
+    sequence: int
+    input: dict[str, object] | None
+    output: dict[str, object] | None
+    attributes: dict[str, object]
+    tokens_in: int | None
+    tokens_out: int | None
+    cost_usd: float | None
+    started_at: datetime
+    ended_at: datetime | None
+    duration_ms: int | None
+
+
+class RunOut(ORMModel):
+    id: UUID
+    kind: str
+    subject_kind: str
+    subject_id: UUID
+    subject_version: int | None
+    subject_name: str | None = None
+    trigger_source: str
+    status: str
+    input: dict[str, object] | None
+    output: dict[str, object] | None
+    error: dict[str, object] | None
+    tokens_in: int
+    tokens_out: int
+    cost_usd: float | None
+    iterations: int
+    used_fallback: bool
+    queued_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    duration_ms: int | None
+
+
+class RunDetail(RunOut):
+    spans: list[SpanOut] = Field(default_factory=list)

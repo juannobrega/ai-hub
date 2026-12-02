@@ -14,10 +14,10 @@ de uma pesquisa.
 
 | # | Decisão | Bloqueia | Custo de adiar |
 |---|---|---|---|
-| ~~D-01~~ | ~~Caso de uso piloto~~ | — | ✅ **respondido 2026-12-01: adiado de propósito** — será escolhido vendo o app funcionando. Consequência tratada na [ADR-0024](adr.md#adr-0024) |
+| ~~D-01~~ | ~~Caso de uso piloto~~ | — | ✅ **respondido 2026-12-02: planejamento de viagem** |
 | ~~D-02~~ | ~~Contas e chaves de LLM~~ | — | ✅ **respondido 2026-12-01:** contas existem, **sem restrição** de provedor para dado interno |
 | [D-03](#d-03) | Onde hospedar (qual servidor) | F8 | ✅ **parcial:** será **servidor próprio gerenciado por Coolify** ([ADR-0022](adr.md#adr-0022)). Falta apenas *qual* servidor — não bloqueia nada até F8 |
-| [D-04](#d-04) | Provedor de identidade (login) | **F0/F1** | 🟡 médio — há plano B para começar |
+| [D-04](#d-04) | Provedor de identidade (login) | — | ⏸️ **adiado por decisão 2026-12-02**: segue com login local até alguém pedir o contrário |
 | [D-05](#d-05) | Orçamento mensal de LLM | **F1** | 🟡 médio — define defaults de teto |
 | ~~D-06~~ | ~~Provedor de embeddings~~ | — | ✅ **decidido por mim 2026-12-01** com base na resposta de D-02: BGE-M3 local ([ADR-0021](adr.md#adr-0021)) |
 | [D-07](#d-07) | Onde o conhecimento vive hoje | **F2** | 🔴 alto — define quais conectores construir |
@@ -32,27 +32,26 @@ de uma pesquisa.
 ---
 
 <a id="d-01"></a>
-## ~~D-01~~ — Caso de uso piloto · ✅ RESPONDIDO (adiado de propósito)
+## ~~D-01~~ — Caso de uso piloto · ✅ RESPONDIDO
 
-**Resposta (2026-12-01):** *"não sei ainda, vou decidir quando ver o app."*
+**Resposta (2026-12-02):** *"pode até ser planejamento de viagem."*
 
-**Aceito, e é uma escolha defensável:** é mais fácil reconhecer o caso certo olhando
-uma plataforma funcionando do que imaginá-lo no vazio.
+**O que isso define.** O workspace de demonstração ([ADR-0024](adr.md#adr-0024))
+deixa de ser genérico e passa a ter um domínio: planejar viagem. É um caso
+bom para o Hub por três razões que não são óbvias:
 
-**Mas isso cria um problema concreto que precisa de solução, não de silêncio:** o
-critério de aceite do MVP que eu escrevi era *"subir 50 PDFs reais e o agente responde
-citando o trecho correto"*. Sem caso piloto, não há 50 PDFs — e a fase ficaria sem
-forma de ser verificada.
+| Por que serve | O que exercita |
+|---|---|
+| Precisa de **conhecimento** — política de viagens, limites de diária, fornecedores aprovados | O RAG da F2, com citação verificável: ou o limite está no documento, ou não está |
+| Precisa de **ferramentas** — buscar voo, consultar câmbio, ver agenda | O tool calling da F3, incluindo o caso de escrita com aprovação (reservar) |
+| Decompõe naturalmente em **especialistas** — roteiro, orçamento, logística | O multiagente da F4, sem precisar inventar uma divisão artificial |
 
-**Minha solução** ([ADR-0024](adr.md#adr-0024)): o Hub nasce com um **workspace de
-demonstração semeado** — um conjunto de documentos sintéticos em português, um agente
-RAG, um workflow de duas etapas e uma rotina. Ele é criado por comando (`seed-demo`),
-é descartável, e serve a três propósitos: dar critério de aceite verificável às fases,
-servir de vitrine quando você for decidir o caso real, e expor a plataforma a uso real
-desde a primeira semana.
+E tem a vantagem de **não envolver dado pessoal sensível**, o que mantém
+[D-08](#d-08) reduzido e evita antecipar guardrail de PII para a F2.
 
-**Fica em aberto apenas isto, para quando você olhar o app:** qual conteúdo real
-substitui o sintético. Nada depende dessa resposta antes de F2 terminar.
+**Fica em aberto, e não bloqueia nada:** se o piloto é a política de viagens
+real da empresa ou o conteúdo sintético. Começo pelo sintético; trocar é
+substituir os documentos da base.
 
 <a id="d-02"></a>
 ## ~~D-02~~ — Contas e chaves de LLM · ✅ RESPONDIDO
@@ -100,23 +99,23 @@ desde que tenha 8 GB de RAM livres (Postgres 2 GB, Weaviate 2–4 GB com HNSW em
 Redis 512 MB, app 2 GB). Weaviate é o que cresce com o acervo — é o número a observar.
 
 <a id="d-04"></a>
-## D-04 — Como as pessoas fazem login?
+## D-04 — Provedor de identidade · ⏸️ ADIADO POR DECISÃO
 
-**Contexto.** Projetei OIDC/SAML, mas não sei qual é o provedor de identidade da
-empresa.
+**Resposta (2026-12-02):** *"por ora, vamos deixar sem... depois resolvemos
+isso."*
 
-**O que preciso saber.** Google Workspace, Microsoft Entra ID, Keycloak/Authentik
-próprio, ou nada formalizado?
+**O que fica valendo.** Login local por e-mail e senha (Argon2id), que já
+existe e funciona, mais chaves de API para integração. Nada muda.
 
-**Minha recomendação (com plano B que não bloqueia).** Entregar F0 com **API keys +
-login local por e-mail e senha** (migração trivial, usuário já modelado), e plugar o
-OIDC real em F1 assim que você disser qual é. O risco de errar aqui é baixo: a tabela
-`users` já existe e o OIDC apenas passa a preencher o e-mail.
+**O que isso custa, para quando a conversa voltar.** Sem provedor de
+identidade não há entrada e saída automática de pessoas: quem sai da empresa
+continua com acesso até alguém lembrar de desativar. Em time pequeno é
+aceitável; vira problema quando o Hub passar de um punhado de usuários, ou
+quando alguém de fora da plataforma precisar acessar.
 
-**Importante:** se o provedor for Google Workspace ou Entra ID, me diga **antes de
-F1** — o fluxo de callback e a validação de domínio mudam o módulo de auth.
-
----
+**O que mantém a porta aberta.** `users.password_hash` é nulável de propósito.
+Plugar OIDC é preencher o e-mail vindo do provedor e deixar o hash nulo —
+não exige migração nem mexe em nada que já existe.
 
 <a id="d-05"></a>
 ## D-05 — Qual o orçamento mensal de LLM?

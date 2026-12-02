@@ -6,8 +6,11 @@ Particularidades tratadas aqui, e só aqui:
 - `tool_result` viaja em mensagem de papel *user*, não num papel próprio;
 - **prompt caching** por `cache_control`, que reduz custo e latência em agentes
   de instrução longa — é vantagem real do fornecedor e vale expor;
-- saída estruturada não tem parâmetro nativo: usamos uma ferramenta forçada
-  (ver `_RESPOND_TOOL`), mecanismo documentado abaixo.
+- saída estruturada tem parâmetro nativo em `output_config.format`;
+- **`temperature` e `top_p` não existem mais.** A API 2.x os removeu. O
+  adapter os ignora e registra o fato no span, em vez de fingir que foram
+  aplicados — parâmetro silenciosamente descartado é a pior forma de
+  divergência entre o que a tela mostra e o que o modelo recebeu.
 """
 
 import json
@@ -41,11 +44,9 @@ from ai_hub.providers.errors import ProviderError, ProviderErrorKind
 
 SLUG = "anthropic"
 
-# Saída estruturada: a Anthropic não tem `response_format`. Forçar uma
-# ferramenta cujo input É o schema desejado produz JSON válido pela própria
-# validação do modelo, sem depender de instrução em prosa. O runtime reconhece
-# este nome e trata o input como a resposta.
-_RESPOND_TOOL = "__respond__"
+# Parâmetros que a API 2.x deixou de aceitar. Ignorados com registro, nunca
+# em silêncio.
+UNSUPPORTED_PARAMS = ("temperature", "top_p")
 
 _STATUS_MAP = {
     400: ProviderErrorKind.INVALID_REQUEST,
@@ -105,6 +106,16 @@ def _classify(exc: Exception, model_ref: str) -> ProviderError:
         status_code=status,
         retry_after_s=retry_after,
     )
+
+
+def dropped_params(request: ChatRequest) -> list[str]:
+    """Parâmetros do pedido que a API 2.x não aceita mais.
+
+    Enviá-los levanta `TypeError` no SDK; descartá-los em silêncio esconderia
+    do operador que a configuração dele não teve efeito. Por isso são
+    calculados e emitidos no evento de início.
+    """
+    return [nome for nome in UNSUPPORTED_PARAMS if getattr(request, nome, None) is not None]
 
 
 def _block_to_native(block: Any) -> dict[str, Any]:
@@ -185,10 +196,6 @@ class AnthropicProvider:
                 system_block["cache_control"] = {"type": "ephemeral"}
             kwargs["system"] = [system_block]
 
-        if request.temperature is not None:
-            kwargs["temperature"] = request.temperature
-        if request.top_p is not None:
-            kwargs["top_p"] = request.top_p
         if request.stop:
             kwargs["stop_sequences"] = request.stop
         if request.metadata.get("user_ref"):
@@ -204,23 +211,20 @@ class AnthropicProvider:
         ]
 
         if request.response_schema is not None:
-            tools.append(
-                {
-                    "name": _RESPOND_TOOL,
-                    "description": "Devolve a resposta final no schema exigido.",
-                    "input_schema": request.response_schema,
-                }
-            )
-            kwargs["tool_choice"] = {"type": "tool", "name": _RESPOND_TOOL}
-        elif tools and request.tool_choice != "none":
+            # Saída estruturada nativa: a validação é do provedor, não de uma
+            # instrução em prosa que o modelo pode ignorar.
+            kwargs["output_config"] = {
+                "format": {"type": "json_schema", "schema": request.response_schema}
+            }
+        if tools and request.tool_choice != "none":
             kwargs["tool_choice"] = {
                 "auto": {"type": "auto"},
                 "required": {"type": "any"},
             }[request.tool_choice]
 
-        # tool_choice "none" sem schema: a Anthropic não tem esse modo, então
+        # tool_choice "none": a Anthropic não tem esse modo, então
         # simplesmente não enviamos ferramentas.
-        if tools and not (request.tool_choice == "none" and request.response_schema is None):
+        if tools and request.tool_choice != "none":
             kwargs["tools"] = tools
 
         if self._extra_headers:
@@ -239,7 +243,11 @@ class AnthropicProvider:
         acesso dinâmico, que não dá para verificar.
         """
         kwargs = self._build_kwargs(request)
-        yield MessageStartEvent(model_ref=request.model_ref, provider=SLUG)
+        yield MessageStartEvent(
+            model_ref=request.model_ref,
+            provider=SLUG,
+            dropped_params=dropped_params(request),
+        )
 
         usage = Usage()
         finish: str = "stop"
@@ -333,6 +341,7 @@ class AnthropicProvider:
             ),
             model_ref=message.model,
             provider=SLUG,
+            dropped_params=dropped_params(request),
             raw=message.model_dump(mode="json"),
         )
 
