@@ -3,7 +3,7 @@
  *
  * São glifos próprios, geométricos — não os logotipos oficiais. Reproduzir
  * marca de terceiro exigiria licença e envelheceria junto com o rebranding
- * deles; o que a interface precisa é que os três sejam distinguíveis de
+ * deles; o que a interface precisa é que todos sejam distinguíveis de
  * relance, e geometria simples faz isso melhor que um logo reduzido a 17px.
  */
 import type { ReactElement, SVGProps } from 'react'
@@ -33,6 +33,16 @@ function OpenRouterMark(p: Props) {
   )
 }
 
+/** OpenAI: o nó de seis pontas, em traço. */
+function OpenAIMark(p: Props) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" aria-hidden="true" {...p}>
+      <path d="M12 3.2 19.2 7.6v8.8L12 20.8 4.8 16.4V7.6z" />
+      <path d="M12 3.2v8.6l7.2 4.6M12 11.8 4.8 16.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 /** Custom: o encaixe — algo que você conecta. */
 function CustomMark(p: Props) {
   return (
@@ -47,6 +57,7 @@ function CustomMark(p: Props) {
 const MARKS: Record<ProviderKind, (p: Props) => ReactElement> = {
   anthropic: AnthropicMark,
   openrouter: OpenRouterMark,
+  openai: OpenAIMark,
   custom: CustomMark,
 }
 

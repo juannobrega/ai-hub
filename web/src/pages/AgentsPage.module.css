@@ -1,12 +1,14 @@
 .bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-3);
   margin-bottom: var(--space-5);
 }
 .search {
   position: relative;
-  flex: 1;
+  flex: 1 1 260px;
+  min-width: 200px;
   max-width: 420px;
 }
 .search svg {
@@ -63,6 +65,12 @@
   background: var(--panel);
   color: var(--fg);
   box-shadow: var(--shadow-control, none);
+}
+
+/* O gatilho do Select ocupa 100% do que recebe; sem uma caixa de largura
+   definida ele come a barra inteira e some com o campo de busca. */
+.modelo {
+  flex: 0 0 200px;
 }
 
 .views {

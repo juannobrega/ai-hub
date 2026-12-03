@@ -97,12 +97,18 @@
   color: var(--error);
 }
 
+/* Duas linhas, com altura reservada mesmo quando a descrição é curta — é o
+   que mantém os cards da mesma fileira alinhados.
+
+   Sem `flex: 1` de propósito: o crescimento do flex vence o `line-clamp`, a
+   caixa estica e a terceira linha aparece cortada ao meio por baixo. Quem
+   empurra o rodapé para baixo é o `margin-top: auto` dos números. */
 .body {
-  flex: 1;
-  padding: 0 var(--space-5) var(--space-4);
+  padding: 0 var(--space-5) var(--space-3);
   color: var(--fg-dim);
   font-size: var(--text-sm);
   line-height: 1.5;
+  min-height: calc(2 * 1.5em);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   line-clamp: 2;
@@ -112,11 +118,14 @@
 
 .tags {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--space-2);
+  overflow: hidden;
   padding: 0 var(--space-5) var(--space-4);
 }
 .tag {
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 2px var(--space-3);
   border: 1px solid var(--control-border);
   border-radius: var(--radius-control);
@@ -130,6 +139,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-5);
+  margin-top: auto;
   padding: 0 var(--space-5) var(--space-4);
   color: var(--fg-faint);
   font-size: var(--text-meta);
@@ -151,6 +161,14 @@
   margin-left: auto;
   display: flex;
   align-items: center;
+  flex-shrink: 0;
+}
+/* Dimensão também no CSS: o atributo do SVG sozinho cede para o flex e o
+   traço estica pela largura que sobrar. */
+.spark svg {
+  display: block;
+  width: 72px;
+  height: 22px;
 }
 .idle {
   color: var(--fg-faint);

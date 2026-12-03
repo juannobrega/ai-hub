@@ -288,18 +288,195 @@ async def fetch_openrouter_models(
 
 
 def models_for_provider_kind(kind: str) -> tuple[ModelSpec, ...]:
-    """Modelos semeados para provedores que não publicam catálogo."""
-    return ANTHROPIC_MODELS if kind == "anthropic" else ()
+    """Modelos semeados para provedores que não publicam catálogo útil."""
+    if kind == "anthropic":
+        return ANTHROPIC_MODELS
+    if kind == "openai":
+        return OPENAI_MODELS
+    return ()
+
+
+OPENAI_BASE_URL = "https://api.openai.com/v1"
 
 
 __all__ = [
     "ANTHROPIC_MODELS",
+    "OPENAI_BASE_URL",
+    "OPENAI_MODELS",
     "ModelSpec",
     "apply_reference_prices",
     "fetch_anthropic_models",
+    "fetch_openai_models",
     "fetch_openrouter_models",
     "models_for_provider_kind",
     "normalize_model_key",
+    "parse_openai_models",
     "parse_openrouter_models",
     "price_index",
 ]
+
+
+# ─── OpenAI ─────────────────────────────────────────────────────────────────
+#
+# A API da OpenAI lista os modelos em `GET /v1/models`, mas devolve só id,
+# dono e data de criação — nada de preço, janela de contexto ou suporte a
+# ferramenta. Sem esses campos o catálogo não serve para escolher modelo nem
+# para apurar custo, e custo desconhecido contamina todo o monitoramento.
+#
+# Por isso a lista abaixo: ela traz o que a API não traz, e a sincronização
+# cruza as duas — o que a API lista e não está aqui entra sem preço e
+# aparece marcado como tal, em vez de entrar com preço inventado.
+OPENAI_MODELS: tuple[ModelSpec, ...] = (
+    ModelSpec(
+        model_ref="gpt-5.2",
+        display_name="GPT-5.2",
+        family="gpt-5",
+        context_window=400_000,
+        max_output_tokens=128_000,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=1.25,
+        price_out_per_mtok=10.0,
+    ),
+    ModelSpec(
+        model_ref="gpt-5.2-mini",
+        display_name="GPT-5.2 mini",
+        family="gpt-5",
+        context_window=400_000,
+        max_output_tokens=128_000,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=0.25,
+        price_out_per_mtok=2.0,
+    ),
+    ModelSpec(
+        model_ref="gpt-5.1",
+        display_name="GPT-5.1",
+        family="gpt-5",
+        context_window=400_000,
+        max_output_tokens=128_000,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=1.25,
+        price_out_per_mtok=10.0,
+    ),
+    ModelSpec(
+        model_ref="gpt-5-mini",
+        display_name="GPT-5 mini",
+        family="gpt-5",
+        context_window=400_000,
+        max_output_tokens=128_000,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=0.25,
+        price_out_per_mtok=2.0,
+    ),
+    ModelSpec(
+        model_ref="gpt-5-nano",
+        display_name="GPT-5 nano",
+        family="gpt-5",
+        context_window=400_000,
+        max_output_tokens=128_000,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=0.05,
+        price_out_per_mtok=0.40,
+    ),
+    ModelSpec(
+        model_ref="gpt-4.1",
+        display_name="GPT-4.1",
+        family="gpt-4",
+        context_window=1_047_576,
+        max_output_tokens=32_768,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=2.0,
+        price_out_per_mtok=8.0,
+    ),
+    ModelSpec(
+        model_ref="gpt-4.1-mini",
+        display_name="GPT-4.1 mini",
+        family="gpt-4",
+        context_window=1_047_576,
+        max_output_tokens=32_768,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=0.40,
+        price_out_per_mtok=1.60,
+    ),
+    ModelSpec(
+        model_ref="o4-mini",
+        display_name="o4-mini",
+        family="o-series",
+        context_window=200_000,
+        max_output_tokens=100_000,
+        supports_tools=True,
+        supports_vision=True,
+        price_in_per_mtok=1.10,
+        price_out_per_mtok=4.40,
+    ),
+)
+
+_OPENAI_IGNORAR = (
+    "whisper",
+    "tts",
+    "dall-e",
+    "embedding",
+    "moderation",
+    "audio",
+    "realtime",
+    "transcribe",
+    "image",
+)
+"""Modelos que não são de chat. O Hub só executa `chat` hoje, e deixá-los no
+catálogo faria a seleção de modelo oferecer um gerador de imagem para um
+agente de texto."""
+
+
+def parse_openai_models(payload: dict[str, Any]) -> list[ModelSpec]:
+    """Cruza `GET /v1/models` com a tabela de referência.
+
+    O que a API lista e a tabela conhece sai completo; o que ela lista e a
+    tabela não conhece sai **sem preço**, que é diferente de sair de graça —
+    o monitoramento conta essas execuções como custo não apurado.
+    """
+    conhecidos = {spec.model_ref: spec for spec in OPENAI_MODELS}
+    achados: list[ModelSpec] = []
+    vistos: set[str] = set()
+
+    for item in payload.get("data", []):
+        if not isinstance(item, dict):
+            continue
+        model_id = str(item.get("id", "")).strip()
+        if not model_id or any(p in model_id.lower() for p in _OPENAI_IGNORAR):
+            continue
+        vistos.add(model_id)
+        spec = conhecidos.get(model_id)
+        achados.append(
+            spec
+            if spec
+            else ModelSpec(
+                model_ref=model_id,
+                display_name=model_id,
+                supports_tools=True,
+                supports_vision=False,
+            )
+        )
+
+    # Modelo da tabela que a conta não enxerga fica de fora: oferecer um
+    # modelo que a credencial não alcança produz falha na primeira chamada.
+    return sorted(achados, key=lambda s: s.model_ref)
+
+
+async def fetch_openai_models(
+    *, base_url: str = OPENAI_BASE_URL, api_key: str, timeout_s: float = 30.0
+) -> list[ModelSpec]:
+    """Busca o catálogo. Diferente do OpenRouter, aqui a chave é obrigatória
+    e a lista reflete o que **esta conta** pode usar."""
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        response = await client.get(
+            f"{base_url.rstrip('/')}/models",
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+    response.raise_for_status()
+    return parse_openai_models(response.json())

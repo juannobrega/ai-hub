@@ -418,6 +418,48 @@ class OpenRouterProvider(OpenAICompatibleProvider):
         )
 
 
+OPENAI_SLUG = "openai"
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+
+
+class OpenAIProvider(OpenAICompatibleProvider):
+    """OpenAI pela própria API.
+
+    Herda o adapter compatível porque é o mesmo protocolo — a diferença está
+    no endereço padrão e na verificação de credencial. Aqui `GET /models`
+    **exige** autenticação e devolve só o que a conta alcança, ao contrário
+    do OpenRouter, onde o mesmo caminho é público e responde 200 com chave
+    inválida (foi o que fez a primeira verificação de saúde passar com
+    credencial errada).
+    """
+
+    def __init__(
+        self,
+        api_key: str,
+        *,
+        base_url: str = OPENAI_BASE_URL,
+        timeout_s: float = 120.0,
+        organization: str | None = None,
+        project: str | None = None,
+        http_client: Any | None = None,
+    ) -> None:
+        headers: dict[str, str] = {}
+        # Contas com várias organizações ou projetos precisam dizer qual, ou
+        # a cobrança cai no padrão e o rateio interno não fecha.
+        if organization:
+            headers["OpenAI-Organization"] = organization
+        if project:
+            headers["OpenAI-Project"] = project
+        super().__init__(
+            api_key,
+            slug=OPENAI_SLUG,
+            base_url=base_url,
+            timeout_s=timeout_s,
+            extra_headers=headers or None,
+            http_client=http_client,
+        )
+
+
 def _safe_json(raw: str) -> dict[str, Any]:
     if not raw.strip():
         return {}
@@ -428,4 +470,10 @@ def _safe_json(raw: str) -> dict[str, Any]:
     return parsed if isinstance(parsed, dict) else {"__value__": parsed}
 
 
-__all__ = ["DEFAULT_BASE_URL", "OpenAICompatibleProvider", "OpenRouterProvider"]
+__all__ = [
+    "DEFAULT_BASE_URL",
+    "OPENAI_BASE_URL",
+    "OpenAICompatibleProvider",
+    "OpenAIProvider",
+    "OpenRouterProvider",
+]

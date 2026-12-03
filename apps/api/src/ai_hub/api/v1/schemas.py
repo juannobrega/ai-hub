@@ -198,7 +198,7 @@ class CredentialOut(ORMModel):
 # ─── Provedores ─────────────────────────────────────────────────────────────
 
 
-ProviderKind = Literal["anthropic", "openrouter", "custom"]
+ProviderKind = Literal["anthropic", "openrouter", "openai", "custom"]
 
 
 class ProviderCreate(BaseModel):

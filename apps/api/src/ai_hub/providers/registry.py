@@ -27,14 +27,16 @@ from ai_hub.providers.base import ChatProvider
 from ai_hub.providers.errors import ProviderError, ProviderErrorKind
 from ai_hub.providers.openrouter import (
     DEFAULT_BASE_URL,
+    OPENAI_BASE_URL,
     OpenAICompatibleProvider,
+    OpenAIProvider,
     OpenRouterProvider,
 )
 from ai_hub.security.secrets import SecretNotFoundError, resolve_credential
 
 log = get_logger(__name__)
 
-KINDS = ("anthropic", "openrouter", "openai_compatible")
+KINDS = ("anthropic", "openrouter", "openai", "openai_compatible")
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +88,10 @@ class ProviderRegistry:
         timeout_s = float(raw_timeout) if isinstance(raw_timeout, int | float | str) else 120.0
         settings = get_settings()
 
+        def _texto(valor: object) -> str | None:
+            """Config vem de JSONB: só string não vazia vale como cabeçalho."""
+            return valor.strip() or None if isinstance(valor, str) else None
+
         client: ChatProvider
         match provider.kind:
             case "anthropic":
@@ -101,6 +107,14 @@ class ProviderRegistry:
                     timeout_s=timeout_s,
                     app_url=settings.app_base_url,
                     app_title=settings.app_name,
+                )
+            case "openai":
+                client = OpenAIProvider(
+                    api_key,
+                    base_url=provider.base_url or OPENAI_BASE_URL,
+                    timeout_s=timeout_s,
+                    organization=_texto(config.get("organization")),
+                    project=_texto(config.get("project")),
                 )
             case "openai_compatible":
                 if not provider.base_url:

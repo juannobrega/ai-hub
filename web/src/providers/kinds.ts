@@ -8,6 +8,7 @@ import type { ProviderKind } from '../api/types'
 export const PROVIDER_TINT: Record<ProviderKind, string> = {
   anthropic: 'var(--brand-anthropic)',
   openrouter: 'var(--brand-openrouter)',
+  openai: 'var(--brand-openai)',
   custom: 'var(--brand-custom)',
 }
 
@@ -48,6 +49,17 @@ export const KINDS: KindSpec[] = [
     baseUrlHint: 'Em branco usa o endereço padrão do OpenRouter.',
     keyHint: 'Começa com sk-or-.',
     catalog: 'public',
+  },
+  {
+    kind: 'openai',
+    label: 'OpenAI',
+    hint: 'API nativa da OpenAI. O catálogo reflete os modelos que a sua conta alcança.',
+    suggestedSlug: 'openai',
+    suggestedName: 'OpenAI',
+    baseUrlRequired: false,
+    baseUrlHint: 'Em branco usa https://api.openai.com/v1.',
+    keyHint: 'Começa com sk- ou sk-proj-.',
+    catalog: 'needs-key',
   },
   {
     kind: 'custom',

@@ -194,12 +194,14 @@ export function AgentsPage() {
             </div>
 
             {modelos.length > 1 ? (
-              <Select
-                aria-label="Filtrar por modelo"
-                value={modelo}
-                onValueChange={setModelo}
-                options={modelos}
-              />
+              <div className={styles.modelo}>
+                <Select
+                  aria-label="Filtrar por modelo"
+                  value={modelo}
+                  onValueChange={setModelo}
+                  options={modelos}
+                />
+              </div>
             ) : null}
 
             <div className={styles.views} role="group" aria-label="Modo de visualização">

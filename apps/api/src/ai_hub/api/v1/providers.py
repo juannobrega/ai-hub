@@ -33,8 +33,10 @@ from ai_hub.api.v1.schemas import (
 from ai_hub.db.models import Agent, AgentVersion, AuditLog, Credential, Model, Provider
 from ai_hub.logging import get_logger
 from ai_hub.providers.catalog import (
+    OPENAI_BASE_URL,
     ModelSpec,
     fetch_anthropic_models,
+    fetch_openai_models,
     fetch_openrouter_models,
     models_for_provider_kind,
 )
@@ -50,12 +52,21 @@ log = get_logger(__name__)
 _CAPABILITIES = {
     "anthropic": {"chat": True, "tools": True, "vision": True, "prompt_cache": True},
     "openrouter": {"chat": True, "tools": True, "vision": True, "prompt_cache": False},
+    "openai": {"chat": True, "tools": True, "vision": True, "prompt_cache": True},
     "openai_compatible": {"chat": True, "tools": True, "vision": False},
 }
 
-# A interface oferece três opções — "custom" é o nome de produto para qualquer
-# endpoint compatível com OpenAI. O banco guarda o termo técnico.
-_KIND_TO_DB = {"anthropic": "anthropic", "openrouter": "openrouter", "custom": "openai_compatible"}
+# A interface oferece quatro opções — "custom" é o nome de produto para
+# qualquer endpoint compatível com OpenAI que não seja a própria OpenAI. O
+# banco guarda o termo técnico, e os dois são separados porque o que muda
+# entre eles importa: a OpenAI tem endereço padrão, catálogo autenticado e
+# cabeçalhos de organização e projeto; um gateway interno não tem nada disso.
+_KIND_TO_DB = {
+    "anthropic": "anthropic",
+    "openrouter": "openrouter",
+    "openai": "openai",
+    "custom": "openai_compatible",
+}
 _KIND_TO_API = {v: k for k, v in _KIND_TO_DB.items()}
 
 
@@ -525,6 +536,25 @@ async def _specs_for(provider: Provider) -> tuple[list[ModelSpec], str]:
                 base_url=provider.base_url or "https://openrouter.ai/api/v1"
             )
             return specs, "catálogo público do OpenRouter"
+        case "openai":
+            if provider.credential is None:
+                return (
+                    list(models_for_provider_kind("openai")),
+                    "lista de referência (sem credencial) — a OpenAI exige chave "
+                    "para listar os modelos da conta",
+                )
+            try:
+                api_key = resolve_credential(provider.credential)
+                specs = await fetch_openai_models(
+                    base_url=provider.base_url or OPENAI_BASE_URL, api_key=api_key
+                )
+                return specs, "GET /v1/models da OpenAI, cruzado com a tabela de preços"
+            except Exception as exc:  # noqa: BLE001
+                log.warning("catálogo da OpenAI indisponível", erro=str(exc)[:200])
+                return (
+                    list(models_for_provider_kind("openai")),
+                    "lista de referência (catálogo indisponível) — sincronize de novo",
+                )
         case "anthropic":
             if provider.credential is not None:
                 try:

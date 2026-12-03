@@ -15,13 +15,9 @@ export function delta(atual: number, anterior: number): number | null {
 }
 
 function Delta({ valor }: { valor: number | null }) {
-  if (valor === null) {
-    return (
-      <Tooltip content="Sem período anterior para comparar.">
-        <span className={[styles.delta, styles.flat].join(' ')}>—</span>
-      </Tooltip>
-    )
-  }
+  // Sem base de comparação não há seta e não há traço: um "—" solto ao lado
+  // do número parece defeito, e a explicação já está no tooltip do rótulo.
+  if (valor === null) return null
   const sobe = valor >= 0
   return (
     <span className={[styles.delta, sobe ? styles.up : styles.down].join(' ')}>
@@ -50,12 +46,18 @@ function Kpi({
         {icon}
       </span>
       <div className={styles.body}>
-        <Tooltip content={explain}>
+        <Tooltip
+          content={
+            variacao === null
+              ? `${explain} Sem período anterior com execuções para comparar.`
+              : explain
+          }
+        >
           <div className={styles.label}>{label}</div>
         </Tooltip>
         <div className={styles.valueRow}>
           <span className={styles.value}>{value}</span>
-          {variacao !== undefined ? <Delta valor={variacao} /> : null}
+          {variacao !== undefined && variacao !== null ? <Delta valor={variacao} /> : null}
         </div>
       </div>
     </div>

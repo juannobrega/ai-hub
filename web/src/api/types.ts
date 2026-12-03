@@ -36,7 +36,7 @@ export interface Team {
   created_at: string
 }
 
-export type ProviderKind = 'anthropic' | 'openrouter' | 'custom'
+export type ProviderKind = 'anthropic' | 'openrouter' | 'openai' | 'custom'
 
 export interface Credential {
   id: string

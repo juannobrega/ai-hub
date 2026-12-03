@@ -66,6 +66,8 @@
      dois temas; as monocromáticas seguem o texto. */
   --brand-anthropic: #d97757;
   --brand-openrouter: #7624f4;
+  /* Verde-escuro da marca: o preto oficial some no tema escuro. */
+  --brand-openai: #0f9d7a;
   --brand-custom: var(--accent);
 
   /* medidas */
@@ -151,6 +153,7 @@
     --error-soft: rgb(255 107 128 / 14%);
 
     --brand-openrouter: #c8ff00;
+    --brand-openai: #2fd3a5;
 
     --shadow-block: none;
     --shadow-well: none;
@@ -190,6 +193,7 @@
   --error-soft: rgb(255 107 128 / 14%);
 
   --brand-openrouter: #c8ff00;
+  --brand-openai: #2fd3a5;
 
   --shadow-block: none;
   --shadow-well: none;
