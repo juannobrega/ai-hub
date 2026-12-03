@@ -46,6 +46,15 @@ export function CreateAgentPage() {
   // Busca o agente pelo identificador, não por semelhança: aqui já se sabe
   // qual é, e as capacidades vêm da linha do tempo da versão corrente.
   const evoluir = params.get('evoluir')
+
+  // `?pedido=` vem da proposta de correção, montada a partir do que a
+  // operação do agente revelou. Preenche o campo em vez de enviar sozinho:
+  // criar uma versão custa dinheiro, e quem aperta precisa ler antes.
+  const pedido = params.get('pedido')
+  useEffect(() => {
+    if (pedido) setDescricao((atual) => atual || pedido)
+  }, [pedido])
+
   useEffect(() => {
     if (!evoluir || alvo) return
     let cancelado = false

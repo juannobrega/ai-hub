@@ -530,6 +530,28 @@ class TimelineEntry(BaseModel):
     errors: int = 0
 
 
+class InsightOut(BaseModel):
+    """Um achado sobre a operação do agente, com a evidência que o sustenta."""
+
+    kind: str
+    severity: Literal["high", "medium", "low"]
+    title: str
+    detail: str
+    evidence: list[str] = []
+    suggestion: str = ""
+    """Texto pronto para alimentar o pipeline de evolução. Vazio quando o
+    problema não se resolve mudando o agente — fallback, por exemplo, é
+    problema de provedor."""
+    affected_runs: int = 0
+
+
+class AgentInsights(BaseModel):
+    agent_slug: str
+    days: int
+    runs: int
+    insights: list[InsightOut]
+
+
 class AgentTimeline(BaseModel):
     agent_slug: str
     agent_name: str

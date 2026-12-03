@@ -29,6 +29,7 @@
   "devDependencies": {
     "@testing-library/jest-dom": "^6",
     "@testing-library/react": "^16",
+    "@testing-library/user-event": "^14",
     "@types/node": "^22",
     "@types/react": "^19",
     "@types/react-dom": "^19",

@@ -407,3 +407,22 @@ export interface SimilarAgent {
   capabilities: string[]
   model_ref: string | null
 }
+
+export interface Insight {
+  kind: string
+  severity: 'high' | 'medium' | 'low'
+  title: string
+  detail: string
+  evidence: string[]
+  /** Texto pronto para o pipeline de evolução. Vazio quando o problema não
+   *  se resolve mudando o agente — fallback é problema de provedor. */
+  suggestion: string
+  affected_runs: number
+}
+
+export interface AgentInsights {
+  agent_slug: string
+  days: number
+  runs: number
+  insights: Insight[]
+}

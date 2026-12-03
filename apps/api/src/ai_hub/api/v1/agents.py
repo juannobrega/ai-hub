@@ -23,11 +23,13 @@ from ai_hub.api import errors
 from ai_hub.api.deps import CurrentPrincipal, Db
 from ai_hub.api.v1.schemas import (
     AgentCreate,
+    AgentInsights,
     AgentOut,
     AgentTimeline,
     AgentUpdate,
     AgentVersionIn,
     AgentVersionOut,
+    InsightOut,
     InvokeRequest,
     InvokeResponse,
     Page,
@@ -46,6 +48,7 @@ from ai_hub.domain.changelog import (
     matched_terms,
     summarize,
 )
+from ai_hub.domain.insights import analyze
 from ai_hub.logging import get_logger
 from ai_hub.pipeline.materialize import capabilities_of, snapshot_of
 from ai_hub.providers.base import Message
@@ -650,6 +653,56 @@ async def delete_agent(
     )
     await session.commit()
     log.info("agente removido", agente=slug, purge=purge)
+
+
+@router.get(
+    "/{id_or_slug}/insights",
+    response_model=AgentInsights,
+    summary="O que a operação revela sobre o agente",
+)
+async def insights(
+    id_or_slug: str,
+    session: Db,
+    principal: CurrentPrincipal,
+    days: int = Query(default=7, ge=1, le=90),
+) -> AgentInsights:
+    """Achados sobre como o agente vem se comportando, com evidência.
+
+    Fecha o ciclo entre monitoramento e evolução: os dados para notar que um
+    agente precisa de ajuste já estavam em `runs` e `spans`, e ninguém os
+    lia. Cada achado traz um texto pronto para o pipeline de evolução — mas
+    quem manda evoluir é uma pessoa, que pode ler a evidência e discordar.
+    """
+    agent = await _load(session, principal, id_or_slug)
+    achados = await analyze(session, agent.id, days=days)
+    total = (
+        await session.execute(
+            select(func.count())
+            .select_from(Run)
+            .where(
+                Run.subject_kind == "agent",
+                Run.subject_id == agent.id,
+                Run.queued_at >= datetime.now(UTC) - timedelta(days=days),
+            )
+        )
+    ).scalar_one()
+    return AgentInsights(
+        agent_slug=agent.slug,
+        days=days,
+        runs=int(total),
+        insights=[
+            InsightOut(
+                kind=a.kind,
+                severity=a.severity,
+                title=a.title,
+                detail=a.detail,
+                evidence=a.evidence,
+                suggestion=a.suggestion,
+                affected_runs=a.affected_runs,
+            )
+            for a in achados
+        ],
+    )
 
 
 @router.get(

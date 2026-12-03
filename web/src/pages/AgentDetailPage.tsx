@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { Agent, AgentTimeline } from '../api/types'
+import type { Agent, AgentInsights, AgentTimeline } from '../api/types'
 import { lifecycleOf } from '../agents/AgentCard'
 import { mark } from '../agents/mark'
+import { Insights } from '../agents/Insights'
 import { Timeline } from '../agents/Timeline'
 import { Button } from '../components/Button'
 import { Badge } from '../components/StatusBadge'
@@ -21,6 +22,11 @@ export function AgentDetailPage() {
   const agente = useQuery({
     queryKey: ['agent', slug],
     queryFn: () => api<Agent>(`/v1/agents/${slug}`),
+    enabled: Boolean(slug),
+  })
+  const achados = useQuery({
+    queryKey: ['agent-insights', slug],
+    queryFn: () => api<AgentInsights>(`/v1/agents/${slug}/insights`),
     enabled: Boolean(slug),
   })
   const linha = useQuery({
@@ -98,7 +104,26 @@ export function AgentDetailPage() {
       }
     >
       <div className={styles.cols}>
-        <div className="panel">
+        <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
+          <div className="panel">
+            <div className={styles.panelHead}>
+              <span className={styles.panelTitle}>O que a operação mostra</span>
+              <span className={styles.panelHint}>
+                últimos {achados.data?.days ?? 7} dias, com a evidência
+              </span>
+            </div>
+            {achados.isPending ? (
+              <div style={{ padding: 'var(--space-5)' }}>
+                <Skeleton width="100%" height={60} />
+              </div>
+            ) : achados.isError || !achados.data ? (
+              <ErrorState error={achados.error} onRetry={() => void achados.refetch()} />
+            ) : (
+              <Insights data={achados.data} slug={a.slug} />
+            )}
+          </div>
+
+          <div className="panel">
           <div className={styles.panelHead}>
             <span className={styles.panelTitle}>Linha do tempo</span>
             <span className={styles.panelHint}>
@@ -114,6 +139,7 @@ export function AgentDetailPage() {
           ) : (
             <Timeline entries={entradas} />
           )}
+          </div>
         </div>
 
         <div style={{ display: 'grid', gap: 'var(--space-5)' }}>
