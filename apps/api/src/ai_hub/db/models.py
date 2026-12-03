@@ -401,6 +401,14 @@ class AgentPipeline(Base, TimestampMixin):
     answers: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, server_default="{}")
 
     error: Mapped[dict[str, object] | None] = mapped_column(JSONB)
+
+    job_id: Mapped[str | None] = mapped_column(String(64))
+    """Trabalho enfileirado que executa este pipeline."""
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    """Atualizado pelo worker a cada etapa. É o que distingue "rodando" de
+    "morreu rodando": sem ele, um pipeline travado é indistinguível de um
+    lento, e nenhum dos dois pode ser retomado com segurança."""
+
     tokens_in: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     tokens_out: Mapped[int] = mapped_column(BigInteger, nullable=False, server_default="0")
     cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))

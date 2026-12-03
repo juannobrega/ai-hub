@@ -169,6 +169,14 @@ export interface Agent {
   cost_7d: number | string | null
   errors_7d: number
   last_run_at: string | null
+  /** Status da execução mais recente — o card mostra "Falha" quando quebrou. */
+  last_run_status: string | null
+  /** Janela de 7 dias anterior, base da variação. */
+  runs_prev_7d: number
+  cost_prev_7d: number | string | null
+  /** Execuções por dia, do mais antigo ao mais recente. */
+  runs_series: number[]
+  errors_series: number[]
 }
 
 export interface PublicAgent {

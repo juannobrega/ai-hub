@@ -15,10 +15,11 @@ from ai_hub.clients.redis import close_redis
 from ai_hub.config import get_settings
 from ai_hub.db.session import dispose_engine
 from ai_hub.logging import configure_logging, get_logger
+from ai_hub.pipeline.job import executar_pipeline
 
 log = get_logger(__name__)
 
-QUEUES = ("routines", "ingestion", "evals", "maintenance")
+QUEUES = ("routines", "ingestion", "evals", "maintenance", "pipelines")
 QUEUE_NAME = os.getenv("WORKER_QUEUE", "routines")
 
 
@@ -54,7 +55,7 @@ def _redis_settings() -> RedisSettings:
 
 
 class WorkerSettings:
-    functions = [ping]  # noqa: RUF012 - contrato do Arq
+    functions = [ping, executar_pipeline]  # noqa: RUF012 - contrato do Arq
     queue_name = f"arq:{QUEUE_NAME}"
     on_startup = on_startup
     on_shutdown = on_shutdown

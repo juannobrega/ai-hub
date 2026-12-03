@@ -1,0 +1,69 @@
+.row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-block);
+  background: var(--panel);
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.body {
+  min-width: 0;
+  flex: 1;
+}
+.label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+}
+.valueRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-top: 2px;
+}
+.value {
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+.delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+.up {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.down {
+  background: var(--error-soft);
+  color: var(--error);
+}
+.flat {
+  color: var(--fg-faint);
+}

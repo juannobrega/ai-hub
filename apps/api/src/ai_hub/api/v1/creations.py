@@ -6,6 +6,7 @@ devolve um identificador na hora, e o progresso é acompanhado por SSE.
 
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, status
@@ -24,12 +25,21 @@ from ai_hub.api.v1.schemas import (
     PipelineStepOut,
 )
 from ai_hub.db.models import Agent, AgentPipeline, PipelineStep
-from ai_hub.db.session import get_sessionmaker
 from ai_hub.logging import get_logger
-from ai_hub.pipeline.orchestrator import create_pipeline, run_pipeline
+from ai_hub.pipeline import bus
+from ai_hub.pipeline.job import enqueue, liberar_trava
+from ai_hub.pipeline.orchestrator import create_pipeline
 
 router = APIRouter(prefix="/agent-creations", tags=["criação de agentes"])
 log = get_logger(__name__)
+
+SEM_SINAL = timedelta(minutes=5)
+"""Silêncio acima disto significa worker morto, não etapa lenta.
+
+A etapa mais demorada que existe é a de avaliação, que roda cenários pelo
+runtime de verdade: medida em 108 segundos no caso real mais pesado. Cinco
+minutos dá folga de quase três vezes sobre isso, e ainda devolve o pipeline
+rápido o bastante para alguém não desistir."""
 
 
 async def _to_out(session: Db, pipeline: AgentPipeline, *, detail: bool = False) -> PipelineDetail:
@@ -71,29 +81,23 @@ def _sse(payload: dict[str, object]) -> str:
 
 
 async def _stream(pipeline_id: UUID) -> AsyncIterator[str]:
-    """Executa o pipeline numa sessão própria.
+    """Transmite o que o worker publicou, do primeiro evento em diante.
 
-    Desacoplada da sessão do request: o processo vive minutos, e a sessão do
-    handler já terá sido fechada bem antes do último evento.
+    Não executa nada. Essa foi a mudança que importa: enquanto a execução
+    morava aqui, fechar a aba matava a criação no meio e deixava o registro
+    preso em `running`. Agora a requisição é só uma janela — abrir, fechar e
+    reabrir não muda o que acontece do outro lado.
+
+    Como o stream é lido desde o começo, reconectar reproduz o progresso
+    inteiro antes de alcançar o presente: a mesma tela serve para acompanhar
+    ao vivo e para reabrir depois.
     """
-    async with get_sessionmaker()() as session:
-        pipeline = (
-            await session.execute(
-                select(AgentPipeline)
-                .options(selectinload(AgentPipeline.steps))
-                .where(AgentPipeline.id == pipeline_id)
-            )
-        ).scalar_one_or_none()
-        if pipeline is None:
-            yield _sse({"type": "pipeline_failed", "message": "pipeline não encontrado"})
-            return
-        try:
-            async for evento in run_pipeline(session, pipeline):
-                yield _sse(evento)
-        except Exception as exc:
-            log.exception("pipeline estourou", pipeline=str(pipeline_id))
-            await session.rollback()
-            yield _sse({"type": "pipeline_failed", "message": str(exc)[:300]})
+    try:
+        async for evento in bus.subscribe(pipeline_id):
+            yield _sse(evento)
+    except Exception as exc:
+        log.exception("assinatura de eventos falhou", pipeline=str(pipeline_id))
+        yield _sse({"type": "pipeline_failed", "message": str(exc)[:300]})
 
 
 @router.post(
@@ -130,6 +134,12 @@ async def create(
     except ValueError as exc:
         raise errors.conflict(str(exc)) from exc
     await session.commit()
+
+    # Enfileira antes de responder: a tela abre o SSE em seguida, e um
+    # trabalho que ainda não existe faria a primeira leitura voltar vazia.
+    pipeline.job_id = await enqueue(pipeline.id)
+    await session.commit()
+
     pipeline = await _load(session, principal, pipeline.id)
     return await _to_out(session, pipeline)
 
@@ -165,14 +175,15 @@ async def detalhar(pipeline_id: UUID, session: Db, principal: CurrentPrincipal) 
 
 @router.get("/{pipeline_id}/events", summary="Acompanhar o progresso (SSE)")
 async def eventos(pipeline_id: UUID, session: Db, principal: CurrentPrincipal) -> StreamingResponse:
-    """Executa (ou retoma) o pipeline e transmite o progresso.
+    """Transmite o progresso publicado pelo worker.
 
-    Retomável por desenho: etapas já concluídas são puladas, e reconectar
-    depois de uma queda continua de onde parou em vez de recomeçar.
+    Aceita pipeline já terminado em vez de recusar: o stream guarda o
+    histórico por um dia, e reabrir a tela de uma criação concluída deve
+    mostrar o que aconteceu, não um erro. Quando o stream já expirou, a
+    assinatura encerra sozinha e a tela cai no estado do banco, que é a
+    fonte da verdade.
     """
     pipeline = await _load(session, principal, pipeline_id)
-    if pipeline.status in ("succeeded", "failed", "cancelled"):
-        raise errors.conflict(f"Esta criação já terminou com status '{pipeline.status}'.")
     return StreamingResponse(
         _stream(pipeline.id),
         media_type="text/event-stream",
@@ -218,6 +229,11 @@ async def responder(
             etapa.status = "pending"
             etapa.attempts = 0
     await session.commit()
+
+    # Respondida a pergunta, o pipeline volta para a fila: quem responde não
+    # deve precisar apertar nada mais para a criação seguir.
+    pipeline.job_id = await enqueue(pipeline.id)
+    await session.commit()
     await session.refresh(pipeline)
     return await _to_out(session, pipeline)
 
@@ -248,10 +264,23 @@ async def retomar(pipeline_id: UUID, session: Db, principal: CurrentPrincipal) -
     """
     principal.require_role("platform", "builder")
     pipeline = await _load(session, principal, pipeline_id)
-    if pipeline.status != "failed":
-        raise errors.conflict(
-            f"Só um pipeline com falha pode ser retomado; este está em '{pipeline.status}'."
+
+    # Pipeline preso: o worker morreu no meio e ninguém atualiza o heartbeat
+    # desde então. Sem esta saída, o registro fica em `running` para sempre e
+    # o trabalho já pago nas etapas anteriores vira perda.
+    travado = (
+        pipeline.status in ("queued", "running")
+        and pipeline.heartbeat_at is not None
+        and datetime.now(UTC) - pipeline.heartbeat_at > SEM_SINAL
+    )
+    if pipeline.status != "failed" and not travado:
+        motivo = (
+            f"Só um pipeline com falha ou travado pode ser retomado; "
+            f"este está em '{pipeline.status}'"
         )
+        if pipeline.status in ("queued", "running"):
+            motivo += " e deu sinal de vida há pouco"
+        raise errors.conflict(motivo + ".")
 
     etapas = list(
         (
@@ -271,6 +300,16 @@ async def retomar(pipeline_id: UUID, session: Db, principal: CurrentPrincipal) -
     pipeline.status = "queued"
     pipeline.error = None
     pipeline.finished_at = None
+    pipeline.heartbeat_at = None
+    await session.commit()
+
+    # Estabelecido que o dono morreu, a trava dele vai junto: senão o
+    # trabalho novo volta na hora com "em_execucao" e o pipeline fica em
+    # `queued` esperando quem não vem.
+    if travado:
+        await liberar_trava(pipeline.id)
+
+    pipeline.job_id = await enqueue(pipeline.id)
     await session.commit()
     await session.refresh(pipeline)
     log.info(

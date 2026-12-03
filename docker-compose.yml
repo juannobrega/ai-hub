@@ -191,6 +191,35 @@ services:
         condition: service_completed_successfully
     networks: [ai-hub]
 
+  # Worker dedicado à criação de agentes. Fila separada por um motivo
+  # prático: um pipeline ocupa um slot por vários minutos, e na mesma fila
+  # das rotinas uma leva de criações atrasaria o cron das 7h.
+  worker-pipelines:
+    image: ai-hub-api:dev
+    pull_policy: never
+    container_name: ai-hub-worker-pipelines
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      <<: *backend_env
+      WORKER_QUEUE: pipelines
+      # Poucos em paralelo: cada pipeline são dezenas de chamadas de modelo,
+      # e concorrência alta aqui vira estouro de limite do provedor.
+      WORKER_MAX_JOBS: "3"
+      # Folga sobre o pior caso medido (~5 min), com margem para a volta de
+      # otimização, que repete as etapas finais.
+      WORKER_JOB_TIMEOUT: "1800"
+    command: ["arq", "ai_hub.worker.main.WorkerSettings"]
+    volumes:
+      - ./apps/api/src:/app/src
+      - objects-data:/var/lib/ai-hub/objects
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [ai-hub]
+
   # ─── Scheduler ─────────────────────────────────────────────────────────────
   # Singleton por pg_advisory_lock (ADR-0015). NÃO escalar além de 1 réplica
   # sem necessidade: réplicas extras ficam em espera, não dividem trabalho.

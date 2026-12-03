@@ -9,7 +9,7 @@ ponteiro. É o que permite reproduzir um run antigo e avaliar por versão.
 
 import json
 from collections.abc import AsyncIterator, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import NamedTuple
 from uuid import UUID
@@ -89,6 +89,9 @@ log = get_logger(__name__)
 # ─── Serialização ───────────────────────────────────────────────────────────
 
 
+JANELA = timedelta(days=7)
+
+
 class _Uso(NamedTuple):
     """Uso de um agente nos últimos 7 dias, para o card do catálogo."""
 
@@ -96,6 +99,11 @@ class _Uso(NamedTuple):
     cost: Decimal | None
     errors: int
     last_run_at: datetime | None
+    last_run_status: str | None = None
+    runs_prev: int = 0
+    cost_prev: Decimal | None = None
+    runs_series: tuple[int, ...] = ()
+    errors_series: tuple[int, ...] = ()
 
 
 async def _uso_recente(session: Db, agent_ids: Sequence[UUID]) -> dict[UUID, _Uso]:
@@ -110,7 +118,8 @@ async def _uso_recente(session: Db, agent_ids: Sequence[UUID]) -> dict[UUID, _Us
     """
     if not agent_ids:
         return {}
-    desde = datetime.now(UTC) - timedelta(days=7)
+    agora = datetime.now(UTC)
+    desde = agora - JANELA
     linhas = (
         await session.execute(
             select(
@@ -129,15 +138,90 @@ async def _uso_recente(session: Db, agent_ids: Sequence[UUID]) -> dict[UUID, _Us
             .group_by(Run.subject_id)
         )
     ).all()
-    return {
-        linha.subject_id: _Uso(
+    # Janela anterior, para a variação. Consulta separada em vez de um
+    # `filter` por janela na mesma: o índice de `queued_at` serve as duas, e
+    # duas consultas simples leem melhor que uma com seis agregados
+    # condicionais.
+    anterior = {
+        linha.subject_id: linha
+        for linha in (
+            await session.execute(
+                select(
+                    Run.subject_id,
+                    func.count().label("runs"),
+                    func.sum(Run.cost_usd).label("custo"),
+                    func.count(Run.cost_usd).label("com_custo"),
+                )
+                .where(
+                    Run.subject_kind == "agent",
+                    Run.subject_id.in_(agent_ids),
+                    Run.queued_at >= desde - JANELA,
+                    Run.queued_at < desde,
+                )
+                .group_by(Run.subject_id)
+            )
+        ).all()
+    }
+
+    # Série diária para a sparkline.
+    dia = func.date_trunc("day", Run.queued_at).label("dia")
+    por_dia: dict[UUID, dict[date, tuple[int, int]]] = {}
+    for linha in (
+        await session.execute(
+            select(
+                Run.subject_id,
+                dia,
+                func.count().label("runs"),
+                func.count().filter(Run.status == "failed").label("erros"),
+            )
+            .where(
+                Run.subject_kind == "agent",
+                Run.subject_id.in_(agent_ids),
+                Run.queued_at >= desde,
+            )
+            .group_by(Run.subject_id, dia)
+        )
+    ).all():
+        por_dia.setdefault(linha.subject_id, {})[linha.dia.date()] = (
+            int(linha.runs),
+            int(linha.erros),
+        )
+
+    # Status da última execução de cada agente.
+    ultimo_status: dict[UUID, str] = {}
+    for linha in (
+        await session.execute(
+            select(Run.subject_id, Run.status, Run.queued_at)
+            .where(
+                Run.subject_kind == "agent",
+                Run.subject_id.in_(agent_ids),
+                Run.queued_at >= desde,
+            )
+            .order_by(Run.subject_id, Run.queued_at.desc())
+            .distinct(Run.subject_id)
+        )
+    ).all():
+        ultimo_status[linha.subject_id] = linha.status
+
+    hoje = agora.date()
+    dias = [hoje - timedelta(days=n) for n in range(6, -1, -1)]
+
+    resultado: dict[UUID, _Uso] = {}
+    for linha in linhas:
+        serie = por_dia.get(linha.subject_id, {})
+        ant = anterior.get(linha.subject_id)
+        resultado[linha.subject_id] = _Uso(
             runs=int(linha.runs),
             cost=linha.custo if linha.com_custo else None,
             errors=int(linha.erros),
             last_run_at=linha.ultimo,
+            last_run_status=ultimo_status.get(linha.subject_id),
+            runs_prev=int(ant.runs) if ant else 0,
+            cost_prev=(ant.custo if ant and ant.com_custo else None),
+            runs_series=tuple(serie.get(d, (0, 0))[0] for d in dias),
+            errors_series=tuple(serie.get(d, (0, 0))[1] for d in dias),
         )
-        for linha in linhas
-    }
+    return resultado
 
 
 async def _to_out(session: Db, agent: Agent, uso: _Uso | None = None) -> AgentOut:
@@ -147,6 +231,11 @@ async def _to_out(session: Db, agent: Agent, uso: _Uso | None = None) -> AgentOu
         out.cost_7d = uso.cost
         out.errors_7d = uso.errors
         out.last_run_at = uso.last_run_at
+        out.last_run_status = uso.last_run_status
+        out.runs_prev_7d = uso.runs_prev
+        out.cost_prev_7d = uso.cost_prev
+        out.runs_series = list(uso.runs_series)
+        out.errors_series = list(uso.errors_series)
     for attr, version_id in (
         ("current_version", agent.current_version_id),
         ("draft_version", agent.draft_version_id),
@@ -165,10 +254,19 @@ async def _to_out(session: Db, agent: Agent, uso: _Uso | None = None) -> AgentOu
     return out
 
 
-async def _load(session: Db, principal: CurrentPrincipal, id_or_slug: str) -> Agent:
-    stmt = select(Agent).where(
-        Agent.workspace_id == principal.workspace_id, Agent.archived_at.is_(None)
-    )
+async def _load(
+    session: Db, principal: CurrentPrincipal, id_or_slug: str, *, archived: bool = False
+) -> Agent:
+    """Carrega o agente. `archived` inclui os arquivados.
+
+    O padrão exclui arquivado porque ele não deve aparecer onde se opera. Mas
+    quem arquiva precisa poder restaurar ou apagar de vez, e sem esta saída o
+    arquivamento vira armadilha: o agente some do catálogo e nenhum endpoint
+    o alcança mais.
+    """
+    stmt = select(Agent).where(Agent.workspace_id == principal.workspace_id)
+    if not archived:
+        stmt = stmt.where(Agent.archived_at.is_(None))
     try:
         stmt = stmt.where(Agent.id == UUID(id_or_slug))
     except ValueError:
@@ -439,6 +537,119 @@ async def update_agent(
 
 
 # ─── Versões ────────────────────────────────────────────────────────────────
+
+
+@router.post(
+    "/{id_or_slug}/restore",
+    response_model=AgentOut,
+    summary="Restaurar agente arquivado",
+)
+async def restore_agent(id_or_slug: str, session: Db, principal: CurrentPrincipal) -> AgentOut:
+    """Desfaz o arquivamento.
+
+    O agente volta como rascunho, nunca como publicado: ele saiu do ar, e
+    repor no ar é decisão explícita de quem publica — não efeito colateral de
+    desfazer uma remoção.
+    """
+    principal.require_role("platform", "builder")
+    agent = await _load(session, principal, id_or_slug, archived=True)
+    if agent.archived_at is None:
+        raise errors.conflict(f"'{agent.slug}' não está arquivado.")
+
+    agent.archived_at = None
+    agent.lifecycle = "draft"
+    session.add(
+        AuditLog(
+            workspace_id=principal.workspace_id,
+            actor_kind=principal.kind,
+            actor_id=principal.user_id,
+            action="agent.restore",
+            resource_kind="agent",
+            resource_id=agent.id,
+            after={"slug": agent.slug, "lifecycle": "draft"},
+        )
+    )
+    await session.commit()
+    await session.refresh(agent)
+    return await _to_out(session, agent)
+
+
+@router.delete(
+    "/{id_or_slug}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover agente",
+)
+async def delete_agent(
+    id_or_slug: str,
+    session: Db,
+    principal: CurrentPrincipal,
+    purge: bool = Query(
+        default=False,
+        description="Apaga de vez, incluindo versões, conversas e memórias.",
+    ),
+) -> None:
+    """Arquiva o agente — ou apaga, com `purge`.
+
+    Arquivar é o padrão por uma razão específica: o caminho `/a/{url_path}` é
+    contrato publicado. Apagar libera o caminho para outro agente ocupar, e
+    quem integrou passa a falar com um agente diferente sem perceber. O
+    arquivamento mantém o caminho reservado.
+
+    `purge` existe porque limpar um workspace de testes não deveria exigir
+    SQL — foi o que precisei fazer antes de este endpoint existir. Ele apaga
+    versões, conversas e memórias em cascata, e desliga os runs do agente sem
+    apagá-los: o histórico de custo é de quem pagou, não do agente, e sumir
+    com ele faria o painel de monitoramento mentir sobre o passado.
+    """
+    principal.require_role("platform", "builder")
+    agent = await _load(session, principal, id_or_slug, archived=True)
+    if agent.archived_at is not None and not purge:
+        raise errors.conflict(
+            f"'{agent.slug}' já está arquivado. Use purge=true para apagar de "
+            "vez, ou restaure-o antes."
+        )
+    slug, url_path = agent.slug, agent.url_path
+
+    if purge:
+        principal.require_role("platform")
+        # Runs ficam, mas apontando para um agente que não existe mais. Por
+        # isso `subject_id` é polimórfico e sem chave estrangeira: o rastro
+        # sobrevive ao objeto rastreado.
+        apagados = len(
+            list(
+                (
+                    await session.execute(
+                        select(AgentVersion.id).where(AgentVersion.agent_id == agent.id)
+                    )
+                ).scalars()
+            )
+        )
+        # Solta os ponteiros antes de apagar: são colunas sem FK declarada
+        # (a versão referencia o agente, e o agente a versão — a circularidade
+        # impede cascata nos dois sentidos).
+        agent.current_version_id = None
+        agent.draft_version_id = None
+        await session.flush()
+        await session.delete(agent)
+    else:
+        agent.archived_at = datetime.now(UTC)
+        agent.lifecycle = "deprecated"
+        apagados = 0
+
+    session.add(
+        AuditLog(
+            workspace_id=principal.workspace_id,
+            actor_kind=principal.kind,
+            actor_id=principal.user_id,
+            action="agent.purge" if purge else "agent.archive",
+            resource_kind="agent",
+            resource_id=agent.id if not purge else None,
+            before={"slug": slug, "url_path": url_path},
+            after={"purged": purge, "versoes_apagadas": apagados},
+        )
+    )
+    await session.commit()
+    log.info("agente removido", agente=slug, purge=purge)
 
 
 @router.get(

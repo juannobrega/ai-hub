@@ -475,6 +475,19 @@ class AgentOut(ORMModel):
     """Nulo quando nenhum run teve custo conhecido; zero afirmaria gratuidade."""
     errors_7d: int = 0
     last_run_at: datetime | None = None
+    last_run_status: str | None = None
+    """Status da execução mais recente. O card mostra "Falha" quando a última
+    não deu certo — saber que o agente está publicado não ajuda se ele acabou
+    de quebrar."""
+
+    runs_prev_7d: int = 0
+    cost_prev_7d: Decimal | None = None
+    """Janela de 7 dias anterior, para a variação. Um indicador com seta sem
+    período de comparação é enfeite."""
+
+    runs_series: list[int] = []
+    """Execuções por dia nos últimos 7 dias, do mais antigo ao mais recente."""
+    errors_series: list[int] = []
 
 
 class VersionDiffOut(BaseModel):

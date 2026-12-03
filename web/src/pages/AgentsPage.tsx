@@ -1,9 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, errorMessage } from '../api/client'
 import type { Agent, Page } from '../api/types'
 import { AgentCard, AgentRow } from '../agents/AgentCard'
+import { Kpis } from '../agents/Kpis'
 import { loadViewMode, saveViewMode, type ViewMode } from '../agents/viewMode'
 import cards from '../agents/AgentCard.module.css'
 import { Button } from '../components/Button'
@@ -13,7 +14,10 @@ import { TableSkeleton } from '../components/Skeleton'
 import { plural, usd } from '../components/format'
 import { AgentIcon } from '../layout/icons'
 import { SectionPage } from '../layout/SectionPage'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
+import { Select } from '../ui/Select'
 import { Tooltip } from '../ui/Tooltip'
+import { useToast } from '../components/useToast'
 import styles from './AgentsPage.module.css'
 
 type Filtro = 'todos' | 'published' | 'draft'
@@ -50,6 +54,24 @@ export function AgentsPage() {
   const [view, setView] = useState<ViewMode>(loadViewMode)
   const [busca, setBusca] = useState('')
   const [filtro, setFiltro] = useState<Filtro>('todos')
+  const [modelo, setModelo] = useState('todos')
+  const [removendo, setRemovendo] = useState<Agent | null>(null)
+  const qc = useQueryClient()
+  const toast = useToast()
+
+  /** Arquiva o agente. Não purga daqui: o caminho `/a/` é contrato
+   *  publicado, e apagar libera o endereço para outro agente ocupar sem que
+   *  quem integrou perceba. Purgar existe na API, para limpar workspace. */
+  const remover = useMutation({
+    mutationFn: (agente: Agent) =>
+      api<void>(`/v1/agents/${agente.slug}`, { method: 'DELETE' }),
+    onSuccess: (_d, agente) => {
+      toast.show(`${agente.name} arquivado.`, 'success')
+      void qc.invalidateQueries({ queryKey: ['agents'] })
+      setRemovendo(null)
+    },
+    onError: (erro) => toast.show(errorMessage(erro, 'Não foi possível remover.'), 'error'),
+  })
 
   useEffect(() => saveViewMode(view), [view])
 
@@ -66,6 +88,7 @@ export function AgentsPage() {
     const termo = busca.trim().toLowerCase()
     return todos.filter((a) => {
       if (filtro !== 'todos' && a.lifecycle !== filtro) return false
+      if (modelo !== 'todos' && a.model_ref !== modelo) return false
       if (!termo) return true
       return (
         a.name.toLowerCase().includes(termo) ||
@@ -74,7 +97,15 @@ export function AgentsPage() {
         (a.model_ref ?? '').toLowerCase().includes(termo)
       )
     })
-  }, [todos, busca, filtro])
+  }, [todos, busca, filtro, modelo])
+
+  const modelos = useMemo(() => {
+    const vistos = [...new Set(todos.map((a) => a.model_ref).filter(Boolean))] as string[]
+    return [
+      { value: 'todos', label: 'Modelo: todos' },
+      ...vistos.sort().map((m) => ({ value: m, label: m.split('/').pop() ?? m })),
+    ]
+  }, [todos])
 
   const custoTotal = useMemo(() => {
     const comCusto = linhas.filter((a) => a.cost_7d !== null)
@@ -131,6 +162,8 @@ export function AgentsPage() {
         </div>
       ) : (
         <>
+          <Kpis agents={todos} />
+
           <div className={styles.bar}>
             <div className={styles.search}>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
@@ -159,6 +192,15 @@ export function AgentsPage() {
                 </button>
               ))}
             </div>
+
+            {modelos.length > 1 ? (
+              <Select
+                aria-label="Filtrar por modelo"
+                value={modelo}
+                onValueChange={setModelo}
+                options={modelos}
+              />
+            ) : null}
 
             <div className={styles.views} role="group" aria-label="Modo de visualização">
               <Tooltip content="Cards">
@@ -196,7 +238,7 @@ export function AgentsPage() {
           ) : view === 'cards' ? (
             <div className={cards.grid}>
               {linhas.map((a) => (
-                <AgentCard key={a.id} agent={a} />
+                <AgentCard key={a.id} agent={a} onDelete={setRemovendo} />
               ))}
             </div>
           ) : (
@@ -224,6 +266,27 @@ export function AgentsPage() {
           )}
         </>
       )}
+
+      <ConfirmDialog
+        open={removendo !== null}
+        onOpenChange={(aberto) => {
+          if (!aberto) setRemovendo(null)
+        }}
+        title={removendo ? `Arquivar ${removendo.name}?` : ''}
+        description={
+          <>
+            O agente sai do catálogo e o chat em{' '}
+            <strong>/a/{removendo?.url_path}</strong> para de responder. O caminho fica
+            reservado — nenhum outro agente pode ocupá-lo — e o histórico de execuções e
+            custo é preservado. Dá para restaurar depois.
+          </>
+        }
+        confirmLabel="Arquivar"
+        confirmWord={removendo?.slug ?? ''}
+        danger
+        loading={remover.isPending}
+        onConfirm={() => removendo && remover.mutate(removendo)}
+      />
     </SectionPage>
   )
 }

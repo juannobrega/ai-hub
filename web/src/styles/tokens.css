@@ -43,11 +43,14 @@
   --fg-faint: #6b7693;
 
   /* acento: o azul da marca, calibrado para texto pequeno e foco */
-  --accent: #2060e6;
-  --accent-hover: #1a52cc;
+  /* Violeta. Veio do desenho aprovado pelo dono do produto; como tudo no
+     app lê `--accent`, trocar aqui troca em toda parte, e voltar ao azul do
+     Lognix é mexer nestas cinco linhas. */
+  --accent: #6d47d9;
+  --accent-hover: #5b38bd;
   --accent-fg: #ffffff;
-  --accent-soft: rgb(32 96 230 / 12%);
-  --accent-ring: rgb(32 96 230 / 28%);
+  --accent-soft: rgb(109 71 217 / 12%);
+  --accent-ring: rgb(109 71 217 / 28%);
 
   /* semântica. Amarelo só para aviso de verdade. */
   --ok: #10814a;
@@ -134,11 +137,11 @@
     --fg-dim: #a3b0c9;
     --fg-faint: #76829c;
 
-    --accent: #4d8bff;
-    --accent-hover: #6fa2ff;
-    --accent-fg: #061024;
-    --accent-soft: rgb(77 139 255 / 16%);
-    --accent-ring: rgb(77 139 255 / 32%);
+    --accent: #8b5cf6;
+    --accent-hover: #a78bfa;
+    --accent-fg: #0d0618;
+    --accent-soft: rgb(139 92 246 / 16%);
+    --accent-ring: rgb(139 92 246 / 32%);
 
     --ok: #2ed196;
     --warn: #ffb545;
@@ -173,11 +176,11 @@
   --fg-dim: #a3b0c9;
   --fg-faint: #76829c;
 
-  --accent: #4d8bff;
-  --accent-hover: #6fa2ff;
-  --accent-fg: #061024;
-  --accent-soft: rgb(77 139 255 / 16%);
-  --accent-ring: rgb(77 139 255 / 32%);
+  --accent: #8b5cf6;
+  --accent-hover: #a78bfa;
+  --accent-fg: #0d0618;
+  --accent-soft: rgb(139 92 246 / 16%);
+  --accent-ring: rgb(139 92 246 / 32%);
 
   --ok: #2ed196;
   --warn: #ffb545;
