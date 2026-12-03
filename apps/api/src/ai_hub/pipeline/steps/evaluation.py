@@ -105,6 +105,7 @@ class EvaluationStep:
         try:
             gerados = await structured_call(
                 ctx.session,
+                workspace_id=ctx.workspace_id,
                 model=ctx.worker_model,
                 output_type=_Scenarios,
                 system=SCENARIO_SYSTEM,
@@ -246,6 +247,7 @@ class EvaluationStep:
         try:
             return await structured_call(
                 ctx.session,
+                workspace_id=ctx.workspace_id,
                 model=ctx.worker_model,
                 output_type=_Verdict,
                 system=JUDGE_SYSTEM,

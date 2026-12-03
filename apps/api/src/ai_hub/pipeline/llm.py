@@ -1,6 +1,6 @@
 """Chamada de LLM com saída estruturada, para as etapas do pipeline.
 
-Dois cuidados que não são óbvios:
+Três cuidados que não são óbvios:
 
 1. **A etapa escolhe o modelo barato por padrão.** Classificar intenção e
    extrair requisitos não precisa do modelo mais caro do catálogo, e são
@@ -9,6 +9,12 @@ Dois cuidados que não são óbvios:
    garante JSON; quem garante que é *este* JSON é a validação aqui. Se o
    modelo devolver algo fora do contrato, a etapa falha com mensagem útil em
    vez de propagar um dicionário meio preenchido.
+3. **A chamada passa pela cadeia de fallback**, como a do runtime. Durante a
+   validação do fluxo de evolução, um pipeline morreu na quinta etapa com
+   `402` da OpenRouter — crédito acabado — tendo a Anthropic configurada,
+   saudável e com prioridade maior, porque esta função chamava o provedor
+   resolvido diretamente. Criar um agente são dezenas de chamadas; sem
+   cadeia, qualquer tropeço de um provedor joga fora o que já foi gasto.
 """
 
 import json
@@ -18,15 +24,20 @@ from typing import Any, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ai_hub.db.models import Model, Provider
+from ai_hub.db.models import Model
+from ai_hub.domain.catalog import SEM_MODELO, models_in_service
 from ai_hub.logging import get_logger
 from ai_hub.pipeline.selection import Tier, pick
 from ai_hub.providers.base import ChatRequest, Message
 from ai_hub.providers.errors import ProviderError
-from ai_hub.providers.registry import registry
+from ai_hub.providers.execution import (
+    Candidate,
+    ChainExhaustedError,
+    execute_chat,
+    resolve_chain,
+)
 from ai_hub.runtime.costs import compute_cost
 
 log = get_logger(__name__)
@@ -62,27 +73,9 @@ async def pick_worker_model(
     caro na forma de prompt ruim, requisito mal entendido e rodadas de
     otimização que não convergem — e cada rodada é mais uma dúzia de chamadas.
     """
-    candidatos = list(
-        (
-            await session.execute(
-                select(Model)
-                .join(Provider, Provider.id == Model.provider_id)
-                .where(
-                    Provider.workspace_id == workspace_id,
-                    Provider.enabled.is_(True),
-                    Provider.archived_at.is_(None),
-                    Model.enabled.is_(True),
-                    Model.deprecated_at.is_(None),
-                    Model.modality == "chat",
-                )
-            )
-        ).scalars()
-    )
+    candidatos = await models_in_service(session, workspace_id)
     if not candidatos:
-        raise StepLLMError(
-            "Nenhum modelo habilitado. Configure um provedor e habilite ao menos "
-            "um modelo em Configurações → Provedores."
-        )
+        raise StepLLMError(SEM_MODELO)
 
     # Saída estruturada é o que as etapas usam; modelo sem suporte a
     # ferramentas costuma ser pior nisso, então preferimos quem suporta.
@@ -101,36 +94,58 @@ def _instruction(schema: dict[str, Any]) -> str:
 async def structured_call[R: BaseModel](
     session: AsyncSession,
     *,
+    workspace_id: UUID,
     model: Model,
     output_type: type[R],
     system: str,
     user: str,
 ) -> LLMResult[R]:
-    """Pede uma saída no formato de `output_type` e a valida."""
-    resolved = await registry.resolve(session, model.id)
+    """Pede uma saída no formato de `output_type` e a valida.
+
+    O modelo escolhido pela etapa entra à frente da cadeia; os demais
+    provedores habilitados ficam de rede de segurança atrás dele.
+    """
     schema = output_type.model_json_schema()
 
-    request = ChatRequest(
-        model_ref=model.model_ref,
-        system=f"{system}\n\n{_instruction(schema)}",
-        messages=[Message.user(user)],
-        max_tokens=min(MAX_OUTPUT_TOKENS, model.max_output_tokens or MAX_OUTPUT_TOKENS),
-        response_schema=schema,
-        cache_system=True,
-    )
+    def build(candidato: Candidate) -> ChatRequest:
+        # `max_tokens` acompanha o candidato: o teto de saída de um haiku não
+        # é o de um sonnet, e fixar o do primário estoura no fallback.
+        teto = candidato.model.max_output_tokens or MAX_OUTPUT_TOKENS
+        return ChatRequest(
+            model_ref=candidato.model.model_ref,
+            system=f"{system}\n\n{_instruction(schema)}",
+            messages=[Message.user(user)],
+            max_tokens=min(MAX_OUTPUT_TOKENS, teto),
+            response_schema=schema,
+            cache_system=True,
+        )
 
+    chain = await resolve_chain(session, workspace_id, start_model_id=model.id)
     try:
-        response = await resolved.provider.chat(request)
+        resultado = await execute_chat(chain, build)
+    except ChainExhaustedError as exc:
+        raise StepLLMError(_falha_da_cadeia(exc)) from exc
     except ProviderError as exc:
         raise StepLLMError(f"{exc.kind}: {exc.message}") from exc
+
+    response = resultado.response
+    usado = resultado.candidate.model
+    if resultado.used_fallback:
+        log.warning(
+            "etapa respondida por fallback",
+            pedido=model.model_ref,
+            usado=usado.model_ref,
+            tentativas=len(resultado.attempts),
+        )
 
     # Truncamento precisa ser dito pelo nome: o sintoma é "JSON inválido", e
     # quem lê isso vai procurar erro de formatação em vez de aumentar o teto.
     if response.finish_reason == "length":
+        teto = min(MAX_OUTPUT_TOKENS, usado.max_output_tokens or MAX_OUTPUT_TOKENS)
         raise StepLLMError(
-            f"A resposta foi cortada no limite de {request.max_tokens} tokens de "
-            "saída antes de o JSON fechar. O artefato desta etapa é grande "
-            "demais para o teto atual."
+            f"A resposta foi cortada no limite de {teto} tokens de saída antes "
+            "de o JSON fechar. O artefato desta etapa é grande demais para o "
+            "teto atual."
         )
 
     texto = (response.text or "").strip()
@@ -156,11 +171,20 @@ async def structured_call[R: BaseModel](
 
     return LLMResult(
         value=valor,
-        model_ref=response.model_ref or model.model_ref,
+        model_ref=response.model_ref or usado.model_ref,
         tokens_in=response.usage.tokens_in,
         tokens_out=response.usage.tokens_out,
-        cost=compute_cost(model, response.usage),
+        # Preço do modelo que de fato respondeu, não do que foi pedido: com
+        # fallback entre tiers os dois diferem por uma ordem de grandeza.
+        cost=compute_cost(usado, response.usage),
     )
+
+
+def _falha_da_cadeia(exc: ChainExhaustedError) -> str:
+    """Mensagem que nomeia cada candidato e o motivo — "a cadeia falhou" não
+    diz se o problema é crédito, credencial ou modelo inexistente."""
+    partes = [f"{t.candidate_label}: {t.error_kind} — {t.error_message}" for t in exc.attempts]
+    return "Nenhum provedor atendeu. " + (" | ".join(partes) if partes else "Cadeia vazia.")
 
 
 def _strip_fence(texto: str) -> str:

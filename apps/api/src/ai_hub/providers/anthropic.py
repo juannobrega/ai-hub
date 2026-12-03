@@ -153,6 +153,55 @@ def _messages_to_native(messages: list[Message]) -> list[dict[str, Any]]:
     return [{"role": m.role, "content": [_block_to_native(b) for b in m.content]} for m in messages]
 
 
+# Palavras-chave de JSON Schema que a saída estruturada da Anthropic recusa.
+# São restrições de *validação*, não de forma: dizem quantos itens uma lista
+# pode ter, não que ela é uma lista. Enviá-las derruba a requisição inteira
+# com 400 — foi o que aconteceu quando a cadeia de fallback fez a Anthropic
+# atender uma etapa do pipeline que antes era da OpenRouter, e o schema
+# trazia `maxItems` vindo de um `Field(max_length=...)` do Pydantic.
+#
+# Removê-las não afrouxa nada: a resposta é validada contra o modelo Pydantic
+# depois de chegar, e é essa validação que é o contrato. O schema enviado ao
+# provedor serve para guiar a geração, não para garanti-la.
+_SCHEMA_UNSUPPORTED = frozenset(
+    {
+        "maxItems",
+        "minItems",
+        "uniqueItems",
+        "maxLength",
+        "minLength",
+        "pattern",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+        "maxProperties",
+        "minProperties",
+        "format",
+        "default",
+        "examples",
+    }
+)
+
+
+def sanitize_schema(node: object) -> object:
+    """Copia o schema sem as palavras-chave que a Anthropic recusa.
+
+    Recursiva porque a restrição pode estar em qualquer profundidade —
+    `$defs`, `items`, `properties`, `anyOf`.
+    """
+    if isinstance(node, dict):
+        return {
+            chave: sanitize_schema(valor)
+            for chave, valor in node.items()
+            if chave not in _SCHEMA_UNSUPPORTED
+        }
+    if isinstance(node, list):
+        return [sanitize_schema(item) for item in node]
+    return node
+
+
 class AnthropicProvider:
     slug = SLUG
 
@@ -214,7 +263,10 @@ class AnthropicProvider:
             # Saída estruturada nativa: a validação é do provedor, não de uma
             # instrução em prosa que o modelo pode ignorar.
             kwargs["output_config"] = {
-                "format": {"type": "json_schema", "schema": request.response_schema}
+                "format": {
+                    "type": "json_schema",
+                    "schema": sanitize_schema(request.response_schema),
+                }
             }
         if tools and request.tool_choice != "none":
             kwargs["tool_choice"] = {

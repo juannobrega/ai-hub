@@ -65,6 +65,7 @@ class OptimizationStep:
         try:
             resultado = await structured_call(
                 ctx.session,
+                workspace_id=ctx.workspace_id,
                 model=ctx.worker_model,
                 output_type=OptimizationArtifact,
                 system=SYSTEM,

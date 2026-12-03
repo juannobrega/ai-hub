@@ -23,7 +23,7 @@ from ai_hub.api.v1.schemas import (
     PipelineOut,
     PipelineStepOut,
 )
-from ai_hub.db.models import Agent, AgentPipeline
+from ai_hub.db.models import Agent, AgentPipeline, PipelineStep
 from ai_hub.db.session import get_sessionmaker
 from ai_hub.logging import get_logger
 from ai_hub.pipeline.orchestrator import create_pipeline, run_pipeline
@@ -230,4 +230,52 @@ async def cancelar(pipeline_id: UUID, session: Db, principal: CurrentPrincipal) 
     pipeline.status = "cancelled"
     await session.commit()
     await session.refresh(pipeline)
+    return await _to_out(session, pipeline)
+
+
+@router.post("/{pipeline_id}/retry", response_model=PipelineOut, summary="Retomar a criação")
+async def retomar(pipeline_id: UUID, session: Db, principal: CurrentPrincipal) -> PipelineOut:
+    """Volta um pipeline falho para a fila, a partir da etapa que quebrou.
+
+    O orquestrador sempre soube retomar — artefatos de etapa concluída ficam
+    no banco e são reaproveitados — mas nada disparava a retomada, então a
+    capacidade existia sem porta de entrada. Quem perdia um pipeline na
+    oitava etapa por uma indisponibilidade de provedor recomeçava do zero,
+    pagando de novo pelas sete anteriores.
+
+    Só a etapa que falhou volta a `pending`, com as tentativas zeradas: as
+    concluídas são puladas na próxima passada.
+    """
+    principal.require_role("platform", "builder")
+    pipeline = await _load(session, principal, pipeline_id)
+    if pipeline.status != "failed":
+        raise errors.conflict(
+            f"Só um pipeline com falha pode ser retomado; este está em '{pipeline.status}'."
+        )
+
+    etapas = list(
+        (
+            await session.execute(
+                select(PipelineStep).where(PipelineStep.pipeline_id == pipeline.id)
+            )
+        ).scalars()
+    )
+    reiniciadas = [e for e in etapas if e.status in ("failed", "running")]
+    for etapa in reiniciadas:
+        etapa.status = "pending"
+        etapa.attempts = 0
+        etapa.error = None
+        etapa.started_at = None
+        etapa.finished_at = None
+
+    pipeline.status = "queued"
+    pipeline.error = None
+    pipeline.finished_at = None
+    await session.commit()
+    await session.refresh(pipeline)
+    log.info(
+        "pipeline retomado",
+        pipeline=str(pipeline.id),
+        etapas=[e.name for e in reiniciadas],
+    )
     return await _to_out(session, pipeline)

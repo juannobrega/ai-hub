@@ -43,6 +43,7 @@ from ai_hub.pipeline.steps.configuration import ConfigurationStep
 from ai_hub.pipeline.steps.deployment import DeploymentStep
 from ai_hub.pipeline.steps.discovery import DiscoveryStep
 from ai_hub.pipeline.steps.evaluation import EvaluationStep
+from ai_hub.pipeline.steps.feasibility import FeasibilityStep
 from ai_hub.pipeline.steps.intent import IntentStep
 from ai_hub.pipeline.steps.optimization import MAX_ROUNDS, OptimizationStep
 from ai_hub.pipeline.steps.requirements import RequirementsStep
@@ -52,6 +53,7 @@ log = get_logger(__name__)
 
 STEPS: dict[StepName, Step] = {
     StepName.INTENT: IntentStep(),
+    StepName.FEASIBILITY: FeasibilityStep(),
     StepName.REQUIREMENTS: RequirementsStep(),
     StepName.ARCHITECTURE: ArchitectureStep(),
     StepName.DISCOVERY: DiscoveryStep(),
@@ -182,7 +184,25 @@ async def run_pipeline(
 
     while indice < len(ordem):
         nome = ordem[indice]
-        registro = registros[str(nome)]
+        registro = registros.get(str(nome))
+        if registro is None:
+            # Etapa acrescentada ao pipeline depois que este foi criado. Sem
+            # isto, acrescentar uma etapa quebra todo pipeline em andamento
+            # com KeyError — e a etapa nova nunca roda nos antigos, que é o
+            # oposto do que acrescentá-la pretendia.
+            registro = PipelineStep(
+                id=uuid7(),
+                pipeline_id=pipeline.id,
+                name=str(nome),
+                position=indice + 1,
+                status="pending",
+            )
+            session.add(registro)
+            await session.flush()
+            registros[str(nome)] = registro
+            log.info(
+                "etapa criada em pipeline existente", pipeline=str(pipeline.id), etapa=str(nome)
+            )
 
         if registro.status == "completed" and registro.artifact is not None:
             artefatos[str(nome)] = registro.artifact

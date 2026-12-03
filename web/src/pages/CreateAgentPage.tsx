@@ -37,6 +37,7 @@ export function CreateAgentPage() {
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [rodando, setRodando] = useState(false)
   const [respondendo, setRespondendo] = useState(false)
+  const [retomando, setRetomando] = useState(false)
   const [parecidos, setParecidos] = useState<SimilarAgent[]>([])
   const [alvo, setAlvo] = useState<SimilarAgent | null>(null)
   const abort = useRef<AbortController | null>(null)
@@ -197,6 +198,26 @@ export function CreateAgentPage() {
     }
   }
 
+  /** Retoma um pipeline que falhou, a partir da etapa que quebrou.
+   *
+   *  Não aparece quando a recusa foi de viabilidade: ali o problema é o
+   *  pedido, e tentar de novo daria exatamente o mesmo resultado. */
+  async function retomar() {
+    if (!pipeline) return
+    setRetomando(true)
+    try {
+      const atualizado = await api<Pipeline>(`/v1/agent-creations/${pipeline.id}/retry`, {
+        method: 'POST',
+      })
+      setPipeline({ ...atualizado, steps: atualizado.steps.length ? atualizado.steps : initialSteps() })
+      void acompanhar(atualizado.id)
+    } catch (erro) {
+      toast.show(errorMessage(erro, 'Não foi possível retomar.'), 'error')
+    } finally {
+      setRetomando(false)
+    }
+  }
+
   async function responder(answers: Record<string, string>) {
     if (!pipeline) return
     setRespondendo(true)
@@ -215,6 +236,11 @@ export function CreateAgentPage() {
   }
 
   const curta = descricao.trim().length < 15
+  // Recusa por viabilidade é diferente de falha: o pedido é que não cabe, e
+  // repetir daria o mesmo. O botão oferecido muda por causa disso.
+  const inviavel =
+    pipeline?.status === 'failed' &&
+    pipeline.steps.some((s) => s.name === 'feasibility_check' && s.status === 'failed')
 
   return (
     <SectionPage
@@ -307,10 +333,30 @@ export function CreateAgentPage() {
           ) : null}
 
           {pipeline.status === 'failed' ? (
-            <div className={styles.failed}>
-              <div className={styles.failedTitle}>A criação não foi concluída</div>
+            <div className={[styles.failed, inviavel ? styles.unfeasible : ''].join(' ')}>
+              <div className={styles.failedTitle}>
+                {inviavel ? 'Isso a plataforma ainda não faz' : 'A criação não foi concluída'}
+              </div>
+              {/* `pre-line` porque a recusa por viabilidade vem em parágrafos:
+                  o que não dá, por quê, e o que dá para fazer. Colapsar as
+                  quebras transforma a explicação em parede de texto. */}
               <div className={styles.failedBody}>
                 {String(pipeline.error?.message ?? 'Sem detalhe.')}
+              </div>
+              <div className={styles.failedActions}>
+                {inviavel ? (
+                  <Button onClick={() => setPipeline(null)}>Reescrever o pedido</Button>
+                ) : (
+                  <>
+                    <Button onClick={() => void retomar()} loading={retomando}>
+                      Tentar de novo
+                    </Button>
+                    <span className={styles.failedHint}>
+                      As etapas já concluídas são reaproveitadas — você não paga por elas
+                      de novo.
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           ) : null}

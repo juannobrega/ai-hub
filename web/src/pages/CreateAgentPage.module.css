@@ -128,3 +128,25 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+
+/* Recusa por viabilidade: não é erro do sistema, é limite da plataforma —
+   e a cor precisa dizer isso antes do texto. */
+.unfeasible {
+  border-color: var(--warn);
+}
+.unfeasible .failedTitle {
+  color: var(--warn);
+}
+.failedBody {
+  white-space: pre-line;
+}
+.failedActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.failedHint {
+  color: var(--fg-faint);
+  font-size: var(--text-meta);
+}

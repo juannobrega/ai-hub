@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { api, errorMessage } from '../api/client'
+import { ApiError, api, errorMessage } from '../api/client'
 import type { Provider } from '../api/types'
 import { Badge } from '../components/StatusBadge'
 import { dateTime, plural, relative } from '../components/format'
@@ -40,6 +40,8 @@ export function ProviderRow({
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  const [conflict, setConflict] = useState<string | null>(null)
 
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ['providers'] })
@@ -54,6 +56,29 @@ export function ProviderRow({
       invalidate()
     },
     onError: (e) => toast.show(errorMessage(e, 'Falha ao mudar o estado.'), 'error'),
+  })
+
+  /** Remove o provedor. Arquiva, não apaga: runs e spans antigos apontam
+   *  para os modelos dele, e um histórico de custo sem referência de modelo
+   *  deixa de responder "quanto gastamos com quem". */
+  const remove = useMutation({
+    mutationFn: (force: boolean) =>
+      api<void>(`/v1/providers/${p.slug}${force ? '?force=true' : ''}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      toast.show(`${p.display_name} removido.`, 'success')
+      void qc.invalidateQueries({ queryKey: ['providers'] })
+      void qc.invalidateQueries({ queryKey: ['chain'] })
+      setRemoving(false)
+    },
+    onError: (erro) => {
+      // 409 aqui é informação, não falha: o servidor está dizendo quais
+      // agentes dependem deste provedor antes de deixar remover.
+      if (erro instanceof ApiError && erro.status === 409) {
+        setConflict(erro.problem.detail)
+        return
+      }
+      toast.show(errorMessage(erro, 'Não foi possível remover.'), 'error')
+    },
   })
 
   const test = useMutation({
@@ -243,6 +268,14 @@ export function ProviderRow({
                   danger: true,
                   separatorBefore: true,
                 },
+                {
+                  label: 'Remover provedor',
+                  onSelect: () => {
+                    setConflict(null)
+                    setRemoving(true)
+                  },
+                  danger: true,
+                },
               ]}
             />
           </div>
@@ -256,6 +289,33 @@ export function ProviderRow({
           </td>
         </tr>
       ) : null}
+
+      <ConfirmDialog
+        open={removing}
+        onOpenChange={(aberto) => {
+          setRemoving(aberto)
+          if (!aberto) setConflict(null)
+        }}
+        title={`Remover ${p.display_name}?`}
+        description={
+          conflict ? (
+            <>
+              <strong>Há agentes publicados usando este provedor.</strong> {conflict}
+            </>
+          ) : (
+            <>
+              O provedor sai do catálogo e os <strong>{p.chain_length}</strong> modelo(s) dele
+              saem da cadeia. O histórico de execuções e custo é preservado — por isso o
+              provedor é arquivado, não apagado. Para voltar a usá-lo, cadastre de novo.
+            </>
+          )
+        }
+        confirmLabel={conflict ? 'Remover assim mesmo' : 'Remover'}
+        confirmWord={p.slug}
+        danger
+        loading={remove.isPending}
+        onConfirm={() => remove.mutate(conflict !== null)}
+      />
 
       <ConfirmDialog
         open={confirming}

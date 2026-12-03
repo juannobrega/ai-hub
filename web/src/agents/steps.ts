@@ -1,6 +1,6 @@
 import type { PipelineStep, StepStatus } from '../api/types'
 
-/** As nove etapas, com rótulo e explicação do que cada uma faz.
+/** As dez etapas, com rótulo e explicação do que cada uma faz.
  *
  *  Vive no frontend porque é texto de interface, e precisa estar disponível
  *  antes do primeiro evento chegar — a barra de progresso que só descobre os
@@ -11,6 +11,12 @@ export const STEPS: { name: string; label: string; explains: string }[] = [
     name: 'intent_analysis',
     label: 'Entendendo o que você quer',
     explains: 'Converte a descrição em objetivo, domínio, entradas e saídas.',
+  },
+  {
+    name: 'feasibility_check',
+    label: 'Conferindo se dá para atender',
+    explains:
+      'Compara o que o pedido exige com o que a plataforma faz hoje, e para aqui se faltar algo.',
   },
   {
     name: 'requirements_engineering',

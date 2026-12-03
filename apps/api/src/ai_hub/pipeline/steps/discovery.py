@@ -7,9 +7,8 @@ de ferramenta sai de consulta ao catálogo, porque a regra mais importante
 desta etapa é nunca inventar recurso — e um modelo de linguagem inventa.
 """
 
-from sqlalchemy import select
-
-from ai_hub.db.models import Model, Provider
+from ai_hub.db.models import Model
+from ai_hub.domain.catalog import SEM_MODELO, models_in_service
 from ai_hub.logging import get_logger
 from ai_hub.pipeline.contracts import (
     ArchitectureArtifact,
@@ -87,28 +86,9 @@ async def _pick_model(
     modelos que não existem. A arquitetura declara capacidade e faixa; aqui
     isso vira uma consulta.
     """
-    disponiveis = list(
-        (
-            await ctx.session.execute(
-                select(Model)
-                .join(Provider, Provider.id == Model.provider_id)
-                .where(
-                    Provider.workspace_id == ctx.workspace_id,
-                    Provider.enabled.is_(True),
-                    Provider.archived_at.is_(None),
-                    Model.enabled.is_(True),
-                    Model.deprecated_at.is_(None),
-                    Model.modality == "chat",
-                )
-            )
-        ).scalars()
-    )
+    disponiveis = await models_in_service(ctx.session, ctx.workspace_id)
     if not disponiveis:
-        raise StepFailedError(
-            "Nenhum modelo habilitado no workspace. Configure um provedor e "
-            "habilite ao menos um modelo em Configurações → Provedores.",
-            retryable=False,
-        )
+        raise StepFailedError(SEM_MODELO, retryable=False)
 
     precisa_tools = bool(arquitetura.tools_needed) or "tools" in arquitetura.model.capability_needs
     candidatos = (

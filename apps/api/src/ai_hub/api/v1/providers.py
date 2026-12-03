@@ -30,7 +30,7 @@ from ai_hub.api.v1.schemas import (
     ProviderUpdate,
     SyncResult,
 )
-from ai_hub.db.models import AuditLog, Credential, Model, Provider
+from ai_hub.db.models import Agent, AgentVersion, AuditLog, Credential, Model, Provider
 from ai_hub.logging import get_logger
 from ai_hub.providers.catalog import (
     ModelSpec,
@@ -358,6 +358,101 @@ async def update_provider(
     registry.invalidate(provider.id)
     await session.refresh(provider)
     return await _to_out(session, provider)
+
+
+@router.delete(
+    "/providers/{id_or_slug}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remover provedor",
+)
+async def delete_provider(
+    id_or_slug: str,
+    session: Db,
+    principal: CurrentPrincipal,
+    force: bool = Query(
+        default=False,
+        description="Remove mesmo havendo agentes publicados sobre modelos deste provedor.",
+    ),
+) -> None:
+    """Arquiva o provedor e tira os modelos dele da cadeia de chamada.
+
+    Arquivar, e não apagar: `runs` e `spans` antigos referenciam esses
+    modelos, e um histórico de custo que perde a referência do modelo deixa
+    de responder "quanto gastamos com quem" — que é metade do motivo de
+    existir monitoramento.
+
+    Os modelos saem da ordem de chamada porque cadeia apontando para provedor
+    arquivado é promessa que a execução não cumpre.
+
+    Recusa por padrão quando há agente publicado usando um modelo daqui. O
+    agente não quebraria — a cadeia assumiria —, mas trocar o modelo de um
+    agente publicado sem avisar é mudar o comportamento dele pelas costas.
+    """
+    principal.require_role("platform")
+    provider = await _load(session, principal, id_or_slug)
+
+    modelos = list(
+        (await session.execute(select(Model).where(Model.provider_id == provider.id))).scalars()
+    )
+    ids = [m.id for m in modelos]
+
+    dependentes: list[str] = []
+    if ids:
+        dependentes = [
+            linha.slug
+            for linha in (
+                await session.execute(
+                    select(Agent.slug)
+                    .join(AgentVersion, AgentVersion.id == Agent.current_version_id)
+                    .where(
+                        Agent.workspace_id == principal.workspace_id,
+                        Agent.archived_at.is_(None),
+                        AgentVersion.model_id.in_(ids),
+                    )
+                )
+            ).all()
+        ]
+
+    if dependentes and not force:
+        raise errors.conflict(
+            f"{len(dependentes)} agente(s) publicado(s) usam modelos de "
+            f"'{provider.slug}' como primário: {', '.join(sorted(dependentes)[:10])}. "
+            "Eles passariam a responder pelo fallback. Repita com force=true "
+            "para remover assim mesmo."
+        )
+
+    for modelo in modelos:
+        modelo.fallback_order = None
+        modelo.enabled = False
+
+    provider.archived_at = datetime.now(UTC)
+    provider.enabled = False
+    resolver.invalidate()
+
+    session.add(
+        AuditLog(
+            workspace_id=principal.workspace_id,
+            actor_kind=principal.kind,
+            actor_id=principal.user_id,
+            action="provider.delete",
+            resource_kind="provider",
+            resource_id=provider.id,
+            before={"slug": provider.slug, "enabled": True},
+            after={
+                "archived": True,
+                "modelos_removidos": len(modelos),
+                "agentes_afetados": sorted(dependentes),
+                "forcado": force,
+            },
+        )
+    )
+    await session.commit()
+    log.info(
+        "provedor arquivado",
+        provedor=provider.slug,
+        modelos=len(modelos),
+        agentes_afetados=len(dependentes),
+    )
 
 
 @router.get(

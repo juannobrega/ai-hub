@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class StepName(StrEnum):
     INTENT = "intent_analysis"
+    FEASIBILITY = "feasibility_check"
     REQUIREMENTS = "requirements_engineering"
     ARCHITECTURE = "architecture_design"
     DISCOVERY = "resource_discovery"
@@ -29,6 +30,7 @@ class StepName(StrEnum):
 
 STEP_ORDER: tuple[StepName, ...] = (
     StepName.INTENT,
+    StepName.FEASIBILITY,
     StepName.REQUIREMENTS,
     StepName.ARCHITECTURE,
     StepName.DISCOVERY,
@@ -41,6 +43,7 @@ STEP_ORDER: tuple[StepName, ...] = (
 
 STEP_LABELS: dict[StepName, str] = {
     StepName.INTENT: "Entendendo o que você quer",
+    StepName.FEASIBILITY: "Conferindo se dá para atender",
     StepName.REQUIREMENTS: "Levantando requisitos",
     StepName.ARCHITECTURE: "Projetando o agente",
     StepName.DISCOVERY: "Procurando os recursos necessários",
@@ -88,6 +91,42 @@ class IntentArtifact(Artifact):
     )
     capabilities: Capabilities
     complexity: Literal["low", "medium", "high"]
+    required_capabilities: list[str] = Field(
+        default_factory=list,
+        description=(
+            "O que o agente PRECISA conseguir fazer para atender o pedido, "
+            "escolhido do vocabulário fornecido. Só o que é essencial: se o "
+            "agente apenas fala sobre um assunto, isso não exige a capacidade "
+            "correspondente."
+        ),
+    )
+
+
+# ─── 1-A. Feasibility ───────────────────────────────────────────────────────
+
+
+class CapabilityCheck(Artifact):
+    capability: str
+    label: str
+    availability: Literal["available", "partial", "planned", "unavailable"]
+    reason: str = ""
+    alternative: str = ""
+    phase: str = ""
+
+
+class FeasibilityArtifact(Artifact):
+    """O que o pedido exige, contra o que a plataforma faz hoje."""
+
+    feasible: bool
+    checked: list[CapabilityCheck]
+    blocking: list[CapabilityCheck] = Field(
+        default_factory=list, description="O que impede o agente de existir de forma honesta."
+    )
+    unknown: list[str] = Field(
+        default_factory=list,
+        description="Capacidades citadas fora do vocabulário — ignoradas, mas registradas.",
+    )
+    summary: str
 
 
 # ─── 2. Requirements Engineering ────────────────────────────────────────────
